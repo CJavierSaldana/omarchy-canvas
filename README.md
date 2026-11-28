@@ -4,6 +4,10 @@ Run an ARM64 Omarchy desktop in a browser tab. Hyprland and Quickshell run insid
 
 [Open the desktop](https://cjaviersaldana.github.io/omarchy-canvas/) · [Full image](https://cjaviersaldana.github.io/omarchy-canvas/?full) · [Image downloads](https://github.com/CJavierSaldana/omarchy-canvas/releases)
 
+## Try the compact desktop
+
+Open the desktop link to start the Pages edition. It includes Hyprland, the Omarchy shell, a terminal, a file manager, and Omarchy Click Test. Open the app launcher and search for **Omarchy Click Test** to try keyboard and pointer input. The browser reads the compressed disk in ranges. Keep the tab open during the first boot.
+
 ## Start the full desktop
 
 Open the full-image link above. Download each file named `omarchy.erofs.part-*` from the linked release. Select all the parts in the page's file chooser. The files stay on your device. The loader verifies the blocks it reads. You can also select one combined EROFS file.
@@ -12,15 +16,13 @@ Click the canvas to give the guest the keyboard. Open the Omarchy menu to launch
 
 ## Use the display component
 
-Use `src/display.mjs` in another browser application. Give the canvas an explicit CSS size. Pass an existing Unkernel VM with graphics enabled. The module has no build step.
+Use `src/display.mjs` in another browser application. Give the canvas an explicit CSS size. Pass an existing Unkernel VM with graphics enabled. The module imports `unkernel/web`. Install the pinned SDK when using a bundler. For plain HTML, map that import to the SDK URL as shown in `index.html`.
 
 ```js
-import { attachDisplay, measureDisplay } from './src/display.mjs';
+import { attachDisplay } from './src/display.mjs';
 
 const canvas = document.querySelector('canvas');
-const initialSize = measureDisplay(canvas);
-// Use initialSize as the display option when you create the VM.
-const display = attachDisplay(canvas, vm, { initialSize });
+const display = attachDisplay(canvas, vm);
 display.focus();
 // Call this when the application removes the canvas.
 display.dispose();
@@ -48,6 +50,6 @@ Open [the local desktop](http://127.0.0.1:4190/). You can set `OMARCHY_IMAGE` to
 
 The image workflow verifies the official installer and the embedded root archive, restores the filesystem, installs the browser guest startup and test app, and builds a compressed EROFS image. It publishes the image in numbered parts with a manifest and checksums. The image build runs on Linux and needs about 30 GiB of free space. The workflow lists the required build tools.
 
-Push a new `image-*` tag to start an image release. Set `image-tag.txt` on the default branch to the tag the site should use. The Pages workflow tests the loader, builds the JavaScript site, and deploys to GitHub Pages. Set the repository's Pages build source to GitHub Actions.
+Push a new `image-*` tag to start an image release. Set `image-tag.txt` on the default branch to the tag the site should use. A second Linux workflow selects packages for the compact desktop, boots the image in Node.js, and publishes it to the same release. The Pages workflow tests the renderer and the loader, builds the JavaScript site, and deploys to GitHub Pages. Set the repository's Pages build source to GitHub Actions.
 
-[Image workflow](.github/workflows/image.yml) · [Pages workflow](.github/workflows/pages.yml) · [License](LICENSE) · [Third-party software](NOTICE.md)
+[Image workflow](.github/workflows/image.yml) · [Compact build](.github/workflows/demo.yml) · [Pages workflow](.github/workflows/pages.yml) · [License](LICENSE) · [Third-party software](NOTICE.md)

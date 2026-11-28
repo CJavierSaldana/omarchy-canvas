@@ -41,8 +41,7 @@ jobs:
       - name: Package the complete image for release
         run: |
           node scripts/package-image.mjs build/images/omarchy.erofs build/release --manifest build/release/image-manifest.json --tag "$IMAGE_TAG" --repository "$GITHUB_REPOSITORY"
-          if test -f build/images/demo.erofs; then mv build/images/demo.erofs build/release/demo.erofs; fi
-          (cd build/release && sha256sum * > ../SHA256SUMS)
+          (cd build/release && sha256sum ./* > ../SHA256SUMS)
           mv build/SHA256SUMS build/release/
       - name: Publish image
         run: |

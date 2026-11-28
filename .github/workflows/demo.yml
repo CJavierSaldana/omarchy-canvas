@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: pages-image-${{ github.event.workflow_run.head_branch || github.ref_name }}
+  group: pages-image
   cancel-in-progress: false
 jobs:
   demo:
@@ -39,12 +39,18 @@ jobs:
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends build-essential autoconf automake libtool pkg-config uuid-dev liblz4-dev libzstd-dev libselinux1-dev libdeflate-dev curl ca-certificates xorriso zstd file python3
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: steps.release.outputs.done != 'true'
+        with:
+          node-version: 24
       - name: Build and check the compact filesystem
         if: steps.release.outputs.done != 'true'
         env:
           OMARCHY_DEMO_ONLY: '1'
         run: |
           bash scripts/build-image.sh
+          npm ci --ignore-scripts
+          node scripts/check-demo.mjs build/images/demo.erofs
           cd build/images
           test "$(stat -c %s demo.erofs)" -le $((850 * 1024 * 1024))
           sha256sum demo.erofs > demo.sha256

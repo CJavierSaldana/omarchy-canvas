@@ -53,6 +53,7 @@ for desc in sorted(database.glob("*/desc")):
 seeds = """
 filesystem bash coreutils util-linux shadow grep sed gawk findutils diffutils
 file curl jq fd ripgrep gum perl pacman sudo dbus systemd seatd hyprland
+socat inotify-tools imagemagick rsync wl-clipboard libnotify
 quickshell qt6-imageformats qt6-wayland qt6-svg foot xdg-terminal-exec uwsm
 nautilus gtk4 python python-gobject python-cairo ttf-jetbrains-mono-nerd-basic
 ttf-liberation noto-fonts-emoji adwaita-cursors adwaita-icon-theme

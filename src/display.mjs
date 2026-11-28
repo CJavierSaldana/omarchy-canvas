@@ -1,4 +1,4 @@
-import { domButtonToLinux, domCodeToLinux } from '../vendor/unkernel/web.mjs';
+import { domButtonToLinux, domCodeToLinux } from 'unkernel/web';
 
 /** Measure a canvas in CSS pixels, preserving its aspect within virtio-GPU's EDID limits. */
 export function measureDisplay(canvas) {
