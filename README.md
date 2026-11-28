@@ -10,7 +10,7 @@ On a phone, the page shows a screenshot. Tap **Start live desktop** to load Linu
 
 The browser must support WebAssembly JavaScript Promise Integration (JSPI). The desktop requests at least 1 GiB of guest memory. In a 1 GiB guest, the optional AI usage widget stays off to leave memory for the shell and apps. The browser also needs memory for itself. It reads the compressed disk in parts as Linux needs them.
 
-Keep the tab open during the first boot. The page shows the current stage and the elapsed time. If the desktop fails, open **Console** for the guest log. If Hyprland reports a graphics error, use **Try software rendering** to start a new session. You can also [open the Linux shell](https://cjaviersaldana.github.io/omarchy-canvas/?shell) to test Linux without the desktop.
+Keep the tab open during the first boot. The page shows the current stage and the elapsed time. If the desktop fails, open **Console** for the guest log. Select **Report on GitHub** to open a draft with the error and session details. You can edit the draft before you submit it. If Hyprland reports a graphics error, use **Try software rendering** to start a new session. You can also [open the Linux shell](https://cjaviersaldana.github.io/omarchy-canvas/?shell) to test Linux without the desktop.
 
 The compact image includes Hyprland, Quickshell, a terminal, and a file manager. Open the app launcher and search for **Omarchy Click Test** to try keyboard and pointer input.
 

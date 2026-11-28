@@ -20,7 +20,11 @@
       </div>
       <p id="elapsed" aria-live="off"></p>
       <button id="start-live" class="primary" type="button" hidden>Start live desktop</button>
-      <a id="retry-boot" class="primary" href="" hidden>Retry</a>
+      <div class="failure-actions">
+        <a id="retry-boot" class="primary" href="" hidden>Retry</a>
+        <a id="report-issue" hidden target="_blank" rel="noopener noreferrer"
+           href="https://github.com/CJavierSaldana/omarchy-canvas/issues/new?title=Desktop+launcher+could+not+load&amp;body=The+Omarchy+Canvas+launcher+could+not+load.+Please+add+your+browser+version+and+operating+system.">Report on GitHub</a>
+      </div>
       <div class="shell-recovery" id="shell-recovery" hidden>
         <p id="graphics-recovery" hidden><a href="?software">Try software rendering</a></p>
         <a href="?shell" id="shell-link">Open the guest shell</a>
@@ -37,6 +41,7 @@
     <a id="release" href="https://github.com/CJavierSaldana/omarchy-canvas/releases">Download the desktop image</a>
     <label>Select image files<input id="image-files" type="file" multiple></label>
     <p id="image-error" role="alert"></p>
+    <a id="image-report" target="_blank" rel="noopener noreferrer" hidden>Report on GitHub</a>
   </section>
   <canvas id="screen" width="1024" height="576" tabindex="0" aria-label="Omarchy guest desktop"></canvas>
   <details id="diagnostics" hidden>
@@ -56,6 +61,7 @@
     message.setAttribute('aria-live', 'assertive');
     message.textContent = 'The desktop launcher could not load. Check your connection and retry.';
     document.getElementById('retry-boot').hidden = false;
+    document.getElementById('report-issue').hidden = false;
   "></script>
 </body>
 </html>

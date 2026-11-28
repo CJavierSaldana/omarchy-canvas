@@ -62,6 +62,7 @@ export async function boot(imageURL, { stage, ready, fail, isPhone = false }) {
   let phaseTimer, overallTimer, logFrame;
   let lastDownloadUpdate = -Infinity;
   let log = '', guestTail = '', previousStage = '';
+  const guestInfo = {};
 
   function showLog() {
     logFrame = undefined;
@@ -81,7 +82,7 @@ export async function boot(imageURL, { stage, ready, fail, isPhone = false }) {
     clearTimeout(phaseTimer);
     clearTimeout(overallTimer);
   }
-  function failure(error, message) {
+  function failure(error, message, details) {
     if (failed) return;
     failed = true;
     clearTimers();
@@ -89,8 +90,16 @@ export async function boot(imageURL, { stage, ready, fail, isPhone = false }) {
     diagnostics.hidden = false;
     showLog();
     // Once userspace is available its console can still inspect compositor errors.
+    const snapshot = { ...guestInfo };
+    try {
+      const stats = vm?.stats?.();
+      if (stats?.uptimeMs > 0 && stats.cpus > 0) snapshot.cpus = stats.cpus;
+    } catch { /* A stopped guest can no longer supply statistics. */ }
     if (!vm || !userspace) downloads.abort();
-    fail(new Error(message || error?.message || String(error)));
+    // Only explicitly supplied diagnostics from automatic operations belong in the report.
+    // The guest console can also contain commands and output from the person using it.
+    if (details) snapshot.details = String(details);
+    fail(new Error(message || error?.message || String(error)), snapshot);
   }
   function deadline(ms, description) {
     clearTimeout(phaseTimer);
@@ -117,7 +126,7 @@ export async function boot(imageURL, { stage, ready, fail, isPhone = false }) {
       if (options.get('app') === 'click-test') await openClickTest(vm);
     } catch (error) {
       failure(error, error.message.startsWith('Hyprland') ? error.message.split('\n')[0] :
-        'The desktop could not start. Open the console for details.');
+        'The desktop could not start. Open the console for details.', presented ? undefined : error.message);
     }
   }
   diagnostics.addEventListener('toggle', () => {
@@ -133,7 +142,8 @@ export async function boot(imageURL, { stage, ready, fail, isPhone = false }) {
       hasWorker: typeof Worker === 'function', smpBlocker: webCpuBlocker({ worker: true }),
     });
     const memory = useGraphics ? desktopMemoryOptions(autoMemoryMiB().mib) : {};
-    append('\nRequested ' + (launchDesktop ? cpu.cpus || 1 : 1) + ' Linux CPU(s)' +
+    guestInfo.cpus = launchDesktop ? cpu.cpus || 1 : 1;
+    append('\nRequested ' + guestInfo.cpus + ' Linux CPU(s)' +
       (memory.memoryMiB ? ', ' + memory.memoryMiB + ' MiB of RAM' : ', automatic RAM allocation') + '.\n');
     report('Opening the desktop image and preparing the Linux kernel…');
     vm = await createKernel({
@@ -144,7 +154,10 @@ export async function boot(imageURL, { stage, ready, fail, isPhone = false }) {
       ...(useGraphics && { display: initialSize, gl: !options.has('software'), gpu: true }),
       onProgress(event) {
         if (failed || userspace) return;
-        if (event.stage === 'memory') append('\nLinux allocated ' + event.mib + ' MiB of RAM.\n');
+        if (event.stage === 'memory') {
+          guestInfo.memoryMiB = event.mib;
+          append('\nLinux allocated ' + event.mib + ' MiB of RAM.\n');
+        }
         deadline(4 * 60000, 'Linux startup stopped making progress. Open the console for details.');
         if (event.stage === 'download') {
           const now = performance.now();
@@ -155,7 +168,8 @@ export async function boot(imageURL, { stage, ready, fail, isPhone = false }) {
       },
       log: message => append('\n' + message + '\n'),
       onDiskError(index, error) {
-        failure(error, 'Linux could not read the desktop image. Check the network connection or select the image files again.');
+        failure(error, 'Linux could not read the desktop image. Check the network connection or select the image files again.',
+          presented ? undefined : error?.message);
       },
     });
     if (failed) { await vm.stop(); return; }
@@ -164,7 +178,10 @@ export async function boot(imageURL, { stage, ready, fail, isPhone = false }) {
     resize = launchDesktop && followDesktopSize(vm, initialSize, message => append('\n' + message + '\n'));
     display = useGraphics && attachDisplay(screen, vm, {
       initialSize, onResize: resize ? resize.request : undefined,
-      onError(error) { failure(error, 'The browser could not draw the guest display. Open the console for details.'); },
+      onError(error) {
+        failure(error, 'The browser could not draw the guest display. Open the console for details.',
+          presented ? undefined : error.message);
+      },
     });
     form.addEventListener('submit', (event) => {
       event.preventDefault();
@@ -174,6 +191,11 @@ export async function boot(imageURL, { stage, ready, fail, isPhone = false }) {
     for await (const chunk of vm.output.pipeThrough(new TextDecoderStream())) {
       append(chunk);
       guestTail = (guestTail + chunk).slice(-16000);
+      if (!userspace && !guestInfo.graphics) {
+        const earlyLog = guestTail.split('OMARCHY_WASM_PROBE:', 1)[0];
+        const flag = /(?:^|\n)\[\s*[\d.]+\]\s+\[drm\] features:\s+([+-]virgl)\s/.exec(earlyLog);
+        if (flag) guestInfo.graphics = flag[1];
+      }
       if (!failed && useGraphics) {
         const memoryError = guestMemoryFailure(guestTail, presented);
         if (memoryError) failure(new Error(memoryError));
@@ -201,8 +223,8 @@ export async function boot(imageURL, { stage, ready, fail, isPhone = false }) {
     failure(new Error('Linux stopped (' + result.kind + ', code ' + result.code + ').'));
   } catch (error) {
     if (useGraphics && /cannot allocate the kernel.s memory|WebAssembly\.Memory.*(?:allocat|memory limit)/i.test(error.message)) {
-      failure(error, 'The browser could not allocate enough memory for the desktop. Close other tabs and retry, or open the guest shell.');
-    } else failure(error);
+      failure(error, 'The browser could not allocate enough memory for the desktop. Close other tabs and retry, or open the guest shell.', error.message);
+    } else failure(error, undefined, userspace ? undefined : error.message);
   } finally {
     clearTimers();
     listeners.abort();

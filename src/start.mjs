@@ -1,3 +1,4 @@
+import { buildIssueURL } from './issue-report.mjs';
 import { isPhone, rememberReload, resumeAfterReload } from './launch-policy.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -17,8 +18,28 @@ try { storage = window.sessionStorage; } catch { /* Private storage may be disab
 const resumed = resumeAfterReload(storage, resumeKey, performance.getEntriesByType('navigation')[0]?.type, Date.now());
 let timer;
 let launched = false;
+let startedAt;
+let lastStage = 'Loading the launcher';
+let diskMode = params.has('full') ? 'full image' : 'default image';
+
+function elapsedTime() {
+  if (startedAt === undefined) return '';
+  const seconds = Math.floor((performance.now() - startedAt) / 1000);
+  return Math.floor(seconds / 60) + 'm ' + String(seconds % 60).padStart(2, '0') + 's';
+}
+
+function reportLink(id, message, snapshot, stage = lastStage) {
+  const modes = [diskMode, ...['software', 'single', 'shell', 'systemd', 'graphics', 'diagnostics'].filter(flag => params.has(flag))];
+  if (params.get('app') === 'click-test') modes.push('click test');
+  $(id).href = buildIssueURL({
+    ...snapshot, message, stage, elapsed: elapsedTime(), modes, userAgent: navigator.userAgent,
+    build: new URL(import.meta.url).searchParams.get('v'),
+  }).href;
+  $(id).hidden = false;
+}
 
 function stage(message) {
+  lastStage = message;
   panel.hidden = false;
   panel.dataset.state = 'loading';
   $('launch-title').textContent = 'Starting Omarchy';
@@ -26,11 +47,10 @@ function stage(message) {
   startButton.hidden = true;
   $('retry-boot').hidden = true;
   if (timer === undefined) {
-    const startTime = performance.now();
+    startedAt = performance.now();
     function tick() {
-      const seconds = Math.floor((performance.now() - startTime) / 1000);
-      $('elapsed').textContent = Math.floor(seconds / 60) + 'm ' + String(seconds % 60).padStart(2, '0') + 's elapsed'
-        + (seconds >= 15 ? ' · Keep this tab open during startup.' : '');
+      $('elapsed').textContent = elapsedTime() + ' elapsed'
+        + (performance.now() - startedAt >= 15000 ? ' · Keep this tab open during startup.' : '');
     }
     tick();
     timer = setInterval(tick, 1000);
@@ -44,17 +64,18 @@ function ready() {
   stopTimer();
   panel.hidden = true;
 }
-function fail(error) {
+function fail(error, snapshot) {
   stopTimer();
   panel.hidden = false;
   panel.dataset.state = 'error';
   picker.hidden = true;
   $('launch-title').textContent = 'Desktop could not start';
-  $('elapsed').textContent = $('elapsed').textContent.split(' · ')[0];
+  $('elapsed').textContent = startedAt === undefined ? '' : elapsedTime() + ' elapsed';
   $('status').setAttribute('role', 'alert');
   $('status').setAttribute('aria-live', 'assertive');
   const message = error?.message || String(error);
   $('status').textContent = message;
+  reportLink('report-issue', message, snapshot);
   if (!params.has('software') && /Hyprland|draw the guest display|visible desktop|wallpaper/i.test(message)) {
     const softwareURL = new URL(location.href);
     softwareURL.searchParams.set('software', '1');
@@ -114,7 +135,10 @@ async function start(image) {
   }
   stage('Loading the Linux runtime…');
   const { boot } = await import('./boot.mjs');
-  await boot(image, { stage, ready, fail, isPhone: phone });
+  await boot(image, {
+    stage, fail, isPhone: phone,
+    ready() { lastStage = 'Guest running'; ready(); },
+  });
 }
 
 async function main() {
@@ -140,9 +164,11 @@ async function main() {
   if (!configResponse.ok) throw new Error('Could not load the site configuration. Check your connection and retry.');
   const config = await configResponse.json();
   if (config.demo && !params.has('full')) {
+    diskMode = 'compact image';
     // The SDK validates the first disk range when it opens the image.
     return start(new URL(config.demoFile || 'images/demo.erofs', base));
   }
+  diskMode = 'full image';
   let source;
   if (controlled) source = await import('./image-source.mjs');
   if (await canRead(full)) return start(full);
@@ -164,6 +190,8 @@ async function main() {
     ' image parts from the release. Select them together to start the desktop. The files stay on your device.';
   fileInput.addEventListener('change', async () => {
     if (!fileInput.files.length) return;
+    $('image-error').textContent = '';
+    $('image-report').hidden = true;
     fileInput.disabled = true;
     try {
       await source.setLocalImageFiles(fileInput.files);
@@ -171,7 +199,10 @@ async function main() {
       await start(full);
     } catch (error) {
       if (picker.hidden) fail(error);
-      else $('image-error').textContent = error.message;
+      else {
+        $('image-error').textContent = error.message;
+        reportLink('image-report', error.message, undefined, 'Selecting the full image');
+      }
     } finally {
       fileInput.disabled = false;
       fileInput.value = '';
