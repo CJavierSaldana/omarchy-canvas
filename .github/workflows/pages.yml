@@ -1,0 +1,62 @@
+name: Deploy Pages
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_run:
+    workflows: [Build desktop image, Build Pages desktop]
+    types: [completed]
+permissions:
+  contents: read
+jobs:
+  site:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts && npm test
+      - name: Retrieve published image metadata
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(cat image-tag.txt)
+          mkdir -p build/release build/images
+          if gh release list --limit 100 --json tagName --jq '.[].tagName' | grep -Fx "$tag"; then
+            gh release download "$tag" -p image-manifest.json --dir build/release
+            if gh release view "$tag" --json assets --jq '.assets[].name' | grep -Fx demo.erofs; then
+              gh release download "$tag" -p demo.erofs -p demo.sha256 --dir build/images
+              (cd build/images && sha256sum -c demo.sha256)
+            fi
+          fi
+      - run: npm run build
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b
+        if: github.event_name != 'pull_request'
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa
+        if: github.event_name != 'pull_request'
+        with:
+          path: build/site
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: site
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    steps:
+      - name: Publish site
+        id: publish
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e

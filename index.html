@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Omarchy Canvas</title>
+  <style>
+    :root { color-scheme: dark; font: 15px/1.45 system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; overflow: hidden; background: #08090b; color: #f4f5f8; }
+    #screen { position: fixed; inset: 0; display: block; width: 100%; height: 100%; object-fit: fill; outline: none; touch-action: none; }
+    #screen[data-guest-pointer] { cursor: none; }
+    #status { position: fixed; inset: 0; margin: auto; width: fit-content; height: fit-content; max-width: min(36rem, 90vw); padding: .6rem 1rem; background: #15171c; border-radius: .45rem; text-align: center; pointer-events: none; }
+    #diagnostics { position: fixed; bottom: .6rem; right: .6rem; max-width: calc(100vw - 1.2rem); border-radius: .4rem; background: #17191e; color: #d5d7dc; }
+    #diagnostics:not([open]) { opacity: .65; }
+    #diagnostics:is(:hover, :focus-within) { opacity: 1; }
+    #diagnostics[open] { width: min(42rem, calc(100vw - 1.2rem)); border: 1px solid #383b42; box-shadow: 0 .3rem 1.4rem #0008; }
+    summary { padding: .28rem .55rem; font-size: .8rem; cursor: pointer; user-select: none; }
+    pre { height: min(40vh, 24rem); margin: 0; padding: .7rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: #0b0d10; font: 12px/1.5 ui-monospace, monospace; }
+    form { display: flex; align-items: center; gap: .5rem; padding: .55rem; font-size: .8rem; }
+    input { flex: 1; min-width: 2rem; }
+    input, button { padding: .35rem; font: inherit; }
+    [hidden], #screen[hidden] { display: none; }
+    body.shell #diagnostics { left: .6rem; width: auto; }
+    body.shell #console { height: min(65vh, 42rem); }
+    body.shell #status { inset: .6rem auto auto .6rem; text-align: left; }
+    #picker { position: fixed; inset: 0; margin: auto; width: min(30rem, calc(100% - 3rem)); height: fit-content; padding: 2rem; border: 1px solid #363942; border-radius: .75rem; background: #14151a; }
+    #picker h1 { margin: 0; font-size: 1.6rem; }
+    #picker p { color: #c3c6d0; }
+    #picker a { color: #bbcbff; }
+    #picker label { display: block; margin-top: 1.5rem; }
+    #picker input { display: block; width: 100%; margin-top: .5rem; }
+    #image-error:empty { display: none; }
+  </style>
+</head>
+<body>
+  <canvas id="screen" width="1024" height="576" tabindex="0" aria-label="Omarchy guest desktop"></canvas>
+  <p id="status" role="status">Starting Linux in this browser…</p>
+  <section id="picker" hidden aria-labelledby="picker-title">
+    <h1 id="picker-title">Omarchy Canvas</h1>
+    <p id="pick-instructions"></p>
+    <a id="release" href="https://github.com/CJavierSaldana/omarchy-canvas/releases">Download the desktop image</a>
+    <label>Select image files<input id="image-files" type="file" multiple></label>
+    <p id="image-error" role="alert"></p>
+  </section>
+  <details id="diagnostics">
+    <summary>Console</summary>
+    <pre id="console" aria-label="Guest console"></pre>
+    <form id="shell"><label for="command">Guest command</label><input id="command" autocomplete="off" spellcheck="false" disabled><button disabled>Run</button></form>
+  </details>
+  <script type="module" src="./src/start.mjs"></script>
+</body>
+</html>

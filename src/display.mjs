@@ -1,0 +1,243 @@
+import { domButtonToLinux, domCodeToLinux } from '../vendor/unkernel/web.mjs';
+
+/** Measure a canvas in CSS pixels, preserving its aspect within virtio-GPU's EDID limits. */
+export function measureDisplay(canvas) {
+  const { width, height } = canvas.getBoundingClientRect();
+  if (!width || !height) return null;
+  const scale = Math.min(1, 4095 / Math.max(width, height), Math.sqrt((3840 * 2160) / (width * height)));
+  return { width: Math.max(64, Math.round(width * scale)), height: Math.max(64, Math.round(height * scale)), dpi: 96 };
+}
+
+const gpuListeners = new WeakMap();
+
+// Each GPU has one SDK callback. Keep an existing consumer and let several canvases watch it.
+function subscribeGpu(gpu, listener) {
+  if (!gpu || !('onFrame' in gpu)) return null;
+  let group = gpuListeners.get(gpu);
+  if (!group) {
+    const previous = gpu.onFrame;
+    const listeners = new Set();
+    const dispatch = () => {
+      try { previous?.call(gpu); } finally { for (const notify of listeners) notify(); }
+    };
+    group = { previous, listeners, dispatch };
+    gpuListeners.set(gpu, group);
+    gpu.onFrame = dispatch;
+  }
+  group.listeners.add(listener);
+  return () => {
+    group.listeners.delete(listener);
+    if (!group.listeners.size) {
+      if (gpu.onFrame === group.dispatch) gpu.onFrame = group.previous;
+      gpuListeners.delete(gpu);
+    }
+  };
+}
+
+function attachInput(canvas, input, signal) {
+  const win = canvas.ownerDocument.defaultView;
+  const options = { signal };
+  let buttons = 0;
+  let captured;
+  const heldKeys = new Set();
+  const buttonCodes = [[1, 0], [2, 2], [4, 1], [8, 3], [16, 4]];
+  const release = () => {
+    buttons = 0;
+    heldKeys.clear();
+    input.releaseAll();
+    if (captured !== undefined && canvas.hasPointerCapture(captured)) canvas.releasePointerCapture(captured);
+    captured = undefined;
+  };
+  for (const type of ['keydown', 'keyup']) {
+    canvas.addEventListener(type, (event) => {
+      const key = domCodeToLinux(event.code);
+      if (key === undefined) return;
+      event.preventDefault();
+      if (event.repeat) return;
+      if (type === 'keydown') heldKeys.add(key);
+      else heldKeys.delete(key);
+      input.key(key, type === 'keydown');
+      // macOS can omit a keyup for a key pressed while Command was held.
+      if (type === 'keyup' && event.code.startsWith('Meta') && !event.metaKey) {
+        for (const held of heldKeys) {
+          if (![29, 42, 54, 56, 97, 100, 125, 126].includes(held)) {
+            input.key(held, false);
+            heldKeys.delete(held);
+          }
+        }
+      }
+    }, options);
+  }
+  const pointer = (event) => {
+    if (!event.isPrimary) return;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    event.preventDefault();
+    if (event.type === 'pointerdown') {
+      canvas.focus({ preventScroll: true });
+      canvas.setPointerCapture(event.pointerId);
+      captured = event.pointerId;
+    }
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    if (input.tabletOpen) {
+      const x = Math.min(canvas.width - 1, Math.max(0, Math.floor((event.clientX - rect.left) * scaleX)));
+      const y = Math.min(canvas.height - 1, Math.max(0, Math.floor((event.clientY - rect.top) * scaleY)));
+      input.moveTo((x + .5) / canvas.width, (y + .5) / canvas.height);
+    } else if (event.type === 'pointermove') {
+      input.move(Math.round(event.movementX * scaleX), Math.round(event.movementY * scaleY));
+    }
+    for (const [bit, button] of buttonCodes) {
+      if (!((buttons ^ event.buttons) & bit)) continue;
+      const code = domButtonToLinux(button);
+      if (code === undefined) continue;
+      if (input.tabletOpen) input.tabletButton(code, Boolean(event.buttons & bit));
+      else input.button(code, Boolean(event.buttons & bit));
+    }
+    buttons = event.buttons;
+    if (event.type === 'pointerup' && !buttons) captured = undefined;
+  };
+  for (const type of ['pointermove', 'pointerdown', 'pointerup']) canvas.addEventListener(type, pointer, options);
+  canvas.addEventListener('wheel', (event) => {
+    event.preventDefault();
+    const clicks = -Math.sign(event.deltaY);
+    if (clicks && input.tabletOpen) input.tabletWheel(clicks);
+    else if (clicks) input.wheel(clicks);
+  }, { signal, passive: false });
+  canvas.addEventListener('contextmenu', event => event.preventDefault(), options);
+  for (const type of ['pointercancel', 'blur']) canvas.addEventListener(type, release, options);
+  win.addEventListener('blur', release, options);
+  return release;
+}
+
+/**
+ * Attach an existing Unkernel VM to a canvas. Size the canvas with CSS using object-fit: fill.
+ * options.initialSize is the mode passed to createKernel, if known. options.input defaults to true.
+ * options.onResize(size) runs after a new display mode has been offered to the guest.
+ * The returned handle has focus(), resize(), and dispose(). Disposing leaves the VM running.
+ */
+export function attachDisplay(canvas, vm, { initialSize, input = true, onResize } = {}) {
+  const doc = canvas.ownerDocument;
+  const win = doc.defaultView;
+  const context = canvas.getContext('2d', { alpha: false });
+  if (!context) throw new Error('The canvas needs a 2D drawing context.');
+  const controller = new win.AbortController();
+  const { signal } = controller;
+  const addTabIndex = input && !canvas.hasAttribute('tabindex');
+  if (addTabIndex) canvas.tabIndex = 0;
+  const releaseInput = input && vm.evdev ? attachInput(canvas, vm.evdev, signal) : null;
+  let requested = initialSize;
+  let resizeTimer;
+  let raf = null;
+  let disposed = false;
+  let visible = true;
+  let renderer;
+  let unsubscribe;
+  let gpuSeq = -1;
+  let resource;
+  let image;
+  let softwareSeq;
+
+  function requestPaint() {
+    if (raf === null && !disposed && visible && !doc.hidden) raf = win.requestAnimationFrame(paint);
+  }
+
+  function paint() {
+    raf = null;
+    const gpu = vm.gl?.gpu;
+    if (gpu !== renderer) {
+      unsubscribe?.();
+      renderer = gpu;
+      unsubscribe = subscribeGpu(gpu, requestPaint);
+      gpuSeq = -1;
+    }
+    const scanout = gpu?.scanout;
+    const mode = scanout ?? vm.display?.mode;
+    canvas.toggleAttribute('data-guest-pointer', Boolean(mode && input && vm.evdev?.tabletOpen));
+    if (!mode) {
+      gpuSeq = -1;
+      softwareSeq = undefined;
+      requestPaint();
+      return;
+    }
+    const resized = canvas.width !== mode.width || canvas.height !== mode.height;
+    if (resized) {
+      canvas.width = mode.width;
+      canvas.height = mode.height;
+    }
+    if (scanout) {
+      if (resized || gpuSeq !== scanout.seq || resource !== scanout.resource) {
+        // Force this canvas's copy. A second consumer can already have drawn the same SDK frame.
+        if (gpu.drawFrame(context, true)) {
+          gpuSeq = scanout.seq;
+          resource = scanout.resource;
+        }
+      }
+      image = undefined;
+      if (!unsubscribe) requestPaint();
+      return;
+    }
+    gpuSeq = -1;
+    if (!image || image.width !== mode.width || image.height !== mode.height) {
+      image = context.createImageData(mode.width, mode.height);
+      softwareSeq = undefined;
+    }
+    const seq = vm.frameSeq;
+    if (resized || seq === undefined || seq !== softwareSeq) {
+      const frame = vm.frame(image.data);
+      if (frame && frame.width === mode.width && frame.height === mode.height) {
+        if (frame.data !== image.data) image.data.set(frame.data);
+        context.putImageData(image, 0, 0);
+        softwareSeq = seq;
+      }
+    } else vm.requestFrame?.();
+    requestPaint();
+  }
+
+  function resize() {
+    if (disposed) return;
+    win.clearTimeout(resizeTimer);
+    const size = measureDisplay(canvas);
+    if (size && (size.width !== requested?.width || size.height !== requested?.height)) {
+      requested = size;
+      vm.updateDisplaySize(size);
+      onResize?.(size);
+    }
+    return size;
+  }
+  function scheduleResize() {
+    win.clearTimeout(resizeTimer);
+    resizeTimer = win.setTimeout(resize, 180);
+  }
+  const observer = new win.ResizeObserver(scheduleResize);
+  observer.observe(canvas);
+  win.addEventListener('resize', scheduleResize, { signal });
+  doc.addEventListener('visibilitychange', requestPaint, { signal });
+  const intersection = win.IntersectionObserver && new win.IntersectionObserver(entries => {
+    visible = entries[entries.length - 1].isIntersecting;
+    if (visible) requestPaint();
+    else if (raf !== null) {
+      win.cancelAnimationFrame(raf);
+      raf = null;
+    }
+  });
+  intersection?.observe(canvas);
+  requestPaint();
+  resize();
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    if (raf !== null) win.cancelAnimationFrame(raf);
+    win.clearTimeout(resizeTimer);
+    observer.disconnect();
+    intersection?.disconnect();
+    controller.abort();
+    releaseInput?.();
+    unsubscribe?.();
+    if (addTabIndex) canvas.removeAttribute('tabindex');
+    canvas.removeAttribute('data-guest-pointer');
+  }
+  vm.exited.then(dispose, dispose);
+  return { focus: () => { if (!disposed) canvas.focus({ preventScroll: true }); }, resize, dispose };
+}
