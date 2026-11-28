@@ -1,0 +1,22 @@
+#!/bin/bash
+set -u
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin
+export HOME=/root
+
+echo 'OMARCHY_WASM_PROBE: entered ARM64 userspace'
+cat /etc/os-release
+uname -srv
+pacman -Q omarchy hyprland systemd
+
+if [[ " $(cat /proc/cmdline) " == *' probe.systemd=1 '* ]]; then
+    echo 'OMARCHY_WASM_PROBE: starting upstream systemd as PID 1'
+    exec /usr/lib/systemd/systemd
+fi
+
+/usr/lib/kw/rc
+echo 'OMARCHY_WASM_PROBE: custom init ready'
+/usr/bin/kwbox tty serve </dev/null &
+trap 'exec /run/kw-lower/bin/busybox poweroff -f' USR1 TERM
+while :; do
+    setsid -c /bin/bash --noprofile --norc -i </dev/hvc0 >/dev/hvc0 2>&1
+done

@@ -1,0 +1,7 @@
+node_modules/
+build/
+/image-manifest.json
+*.iso
+*.erofs
+*.part-*
+.DS_Store

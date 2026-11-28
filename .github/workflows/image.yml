@@ -1,0 +1,49 @@
+name: Build desktop image
+on:
+  push:
+    tags: ['image-*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing image tag to build
+        required: true
+        default: image-4.5.0-r1
+permissions:
+  contents: read
+concurrency:
+  group: desktop-image-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    permissions:
+      contents: write
+    env:
+      IMAGE_TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - name: Prepare hosted Linux runner
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential autoconf automake libtool pkg-config uuid-dev liblz4-dev libzstd-dev libselinux1-dev libdeflate-dev curl ca-certificates xorriso zstd file
+          df -h .
+      - name: Build the ARM64 root filesystem
+        run: bash scripts/build-image.sh
+      - name: Package the complete image for release
+        run: |
+          node scripts/package-image.mjs build/images/omarchy.erofs build/release --manifest build/release/image-manifest.json --tag "$IMAGE_TAG" --repository "$GITHUB_REPOSITORY"
+          if test -f build/images/demo.erofs; then mv build/images/demo.erofs build/release/demo.erofs; fi
+          (cd build/release && sha256sum * > ../SHA256SUMS)
+          mv build/SHA256SUMS build/release/
+      - name: Publish image
+        run: |
+          gh release create "$IMAGE_TAG" --verify-tag --title "Omarchy Canvas · ${IMAGE_TAG#image-}" --notes "ARM64 Omarchy guest for Omarchy Canvas. Download all omarchy.erofs.part files to open the full image on the Pages site. SHA256SUMS covers every payload." build/release/*

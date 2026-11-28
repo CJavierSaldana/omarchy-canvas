@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Omarchy Click Test
+Exec=/usr/local/bin/omarchy-click-test
+Icon=input-mouse
+Terminal=false
+Categories=Utility;
