@@ -59,6 +59,8 @@ self.addEventListener('message', (event) => {
   if (event.data?.type !== 'omarchy-set-image') return;
   event.waitUntil((async () => {
     try {
+      // A page can stay open while the first image release is published.
+      if (!await manifest()) manifestPromise = undefined;
       selected = validateSource(event.data.source, await manifest());
       blockCache.clear();
       event.ports[0]?.postMessage({ ok: true });

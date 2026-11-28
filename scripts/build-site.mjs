@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -22,7 +22,13 @@ async function ifPresent(file) {
   catch (error) { if (error.code !== 'ENOENT') throw error; }
 }
 const manifest = path.join(root, 'build/release/image-manifest.json');
-if (await ifPresent(manifest)) await cp(manifest, path.join(site, 'image-manifest.json'));
+if (await ifPresent(manifest)) {
+  const { sha256 } = JSON.parse(await readFile(manifest, 'utf8'));
+  if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error('Invalid image manifest digest.');
+  await cp(manifest, path.join(site, 'image-manifest.json'));
+  // A new release also needs a worker with an empty block cache.
+  await appendFile(path.join(site, 'sw.js'), '\n// Release image ' + sha256 + '\n');
+}
 const demoFile = path.join(imageDir, 'demo.erofs');
 const demo = await ifPresent(demoFile);
 let demoVersion;
