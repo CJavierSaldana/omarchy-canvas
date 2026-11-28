@@ -216,6 +216,13 @@ async function isolatedResponse(request) {
   const response = await fetch(request, init);
   if (response.status === 0 || response.status === 304) return response;
   const headers = new Headers(response.headers);
+  const relativePath = new URL(request.url).pathname.slice(scope.pathname.length);
+  const disk = /^images\/demo-([0-9a-f]{64})\.erofs$/.exec(relativePath);
+  if (disk && (response.status === 200 || response.status === 206)) {
+    // Pages generates an ETag from the deployment time, even for unchanged bytes.
+    // The builder hashes the actual image before giving it this immutable name.
+    headers.set('ETag', '"' + disk[1] + '"');
+  }
   headers.set('Cross-Origin-Opener-Policy', 'same-origin');
   headers.set('Cross-Origin-Embedder-Policy', 'require-corp');
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });

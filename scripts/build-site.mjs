@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { appendFile, cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -21,6 +23,12 @@ async function ifPresent(file) {
   try { return await stat(file); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
 }
+const entry = await readFile(path.join(site, 'src/start.mjs'));
+const revision = createHash('sha256').update(entry).digest('hex').slice(0, 16);
+const pagePath = path.join(site, 'index.html');
+const page = await readFile(pagePath, 'utf8');
+await writeFile(pagePath, page.replace('src="./src/start.mjs"', 'src="./src/start.mjs?v=' + revision + '"'));
+
 const manifest = path.join(root, 'build/release/image-manifest.json');
 if (await ifPresent(manifest)) {
   const { sha256 } = JSON.parse(await readFile(manifest, 'utf8'));
@@ -31,17 +39,19 @@ if (await ifPresent(manifest)) {
 }
 const demoFile = path.join(imageDir, 'demo.erofs');
 const demo = await ifPresent(demoFile);
-let demoVersion;
+let demoFileName;
 if (demo) {
   if (demo.size > 850 * 1024 * 1024) throw new Error('Demo exceeds the Pages image budget.');
+  const digest = createHash('sha256');
+  for await (const bytes of createReadStream(demoFile)) digest.update(bytes);
+  const hash = digest.digest('hex');
   const checksum = path.join(imageDir, 'demo.sha256');
   if (await ifPresent(checksum)) {
-    demoVersion = (await readFile(checksum, 'utf8')).split(/\s+/)[0];
-    if (!/^[0-9a-f]{64}$/.test(demoVersion)) throw new Error('Invalid compact image checksum.');
-  } else {
-    demoVersion = String(demo.size) + '-' + String(Math.trunc(demo.mtimeMs));
+    const expected = (await readFile(checksum, 'utf8')).split(/\s+/)[0];
+    if (expected !== hash) throw new Error('Compact image checksum mismatch.');
   }
-  await cp(demoFile, path.join(site, 'images/demo.erofs'));
+  demoFileName = 'images/demo-' + hash + '.erofs';
+  await cp(demoFile, path.join(site, demoFileName));
 }
-await writeFile(path.join(site, 'site.json'), JSON.stringify({ demo: Boolean(demo), demoVersion }) + '\n');
+await writeFile(path.join(site, 'site.json'), JSON.stringify({ demo: Boolean(demo), demoFile: demoFileName }) + '\n');
 await writeFile(path.join(site, '.nojekyll'), '');

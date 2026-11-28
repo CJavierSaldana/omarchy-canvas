@@ -46,8 +46,7 @@ async function main() {
   if (!await activateWorker()) return;
   const config = await (await fetch(new URL('site.json', base), { cache: 'no-cache' })).json();
   if (config.demo && !params.has('full')) {
-    const url = new URL('images/demo.erofs', base);
-    if (config.demoVersion) url.searchParams.set('v', config.demoVersion);
+    const url = new URL(config.demoFile || 'images/demo.erofs', base);
     if (await canRead(url)) return start(url);
   }
   if (await canRead(full)) return start(full);

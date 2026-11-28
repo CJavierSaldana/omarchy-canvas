@@ -34,7 +34,7 @@ function mockWorker(m, remote, tabs = []) {
       remoteReads++;
       return remote(input, init);
     }
-    return new Response('page', { headers: { 'Content-Type': 'text/html' } });
+    return remote?.(input, init) || new Response('page', { headers: { 'Content-Type': 'text/html' } });
   };
   vm.runInNewContext(workerCode, {
     self: {
@@ -62,6 +62,27 @@ function mockWorker(m, remote, tabs = []) {
     }
   };
 }
+
+test('a compact image keeps its validator when Pages changes the origin ETag', async (t) => {
+  const { m } = await fixture(t);
+  const url = scope + 'images/demo-' + m.sha256 + '.erofs';
+  let originETag = '"first-deployment"';
+  const w = mockWorker(null, (request) => {
+    const range = request.headers.has('Range');
+    const headers = new Headers({ ETag: originETag });
+    if (range) headers.set('Content-Range', 'bytes 0-0/' + bytes.length);
+    return new Response(range ? bytes.subarray(0, 1) : bytes, { status: range ? 206 : 200, headers });
+  });
+  const full = await w.read(null, 'GET', url);
+  assert.equal(full.status, 200);
+  assert.ok(full.headers.get('ETag')?.includes(m.sha256));
+  originETag = '"second-deployment"';
+  const partial = await w.read('bytes=0-0', 'GET', url);
+  assert.equal(partial.status, 206);
+  assert.equal(partial.headers.get('ETag'), full.headers.get('ETag'));
+  const unrelated = await w.read(null, 'GET', scope + 'images/demo.erofs');
+  assert.equal(unrelated.headers.get('ETag'), originETag);
+});
 
 test('local files, ranges, digest validation, and isolation under a Pages subpath', async (t) => {
   const { m, parts } = await fixture(t);
