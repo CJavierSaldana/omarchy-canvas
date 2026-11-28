@@ -23,7 +23,7 @@ try {
   await run(`
     cat /usr/lib/kw-image
     pacman -Q omarchy hyprland quickshell gtk4 nautilus foot
-    for binary in socat inotifywait magick rsync wl-copy notify-send omarchy-menu omarchy-shell jq md5sum timeout setsid uwsm-app xdg-terminal-exec; do
+    for binary in socat inotifywait magick rsync wl-copy notify-send omarchy-menu omarchy-shell jq md5sum timeout setsid uwsm-app gtk-launch xdg-terminal-exec; do
       command -v "$binary" >/dev/null
     done
     omarchy-menu help >/dev/null

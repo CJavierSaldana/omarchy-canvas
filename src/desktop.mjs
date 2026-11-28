@@ -25,6 +25,18 @@ export async function startDesktop(vm, onStatus) {
   if (check.exitCode !== 0) throw new Error(check.stdout || check.stderr || 'The desktop did not start.');
 }
 
+/** Ask Hyprland to start the GTK test in its existing desktop session. */
+export async function openClickTest(vm) {
+  const result = await vm.exec('/bin/bash', ['-ec', `
+    export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+    read -r HYPRLAND_INSTANCE_SIGNATURE <"$XDG_RUNTIME_DIR/omarchy-display-instance"
+    export HYPRLAND_INSTANCE_SIGNATURE
+    test -x /usr/local/bin/omarchy-click-test
+    hyprctl dispatch 'hl.dsp.exec_cmd("/usr/local/bin/omarchy-click-test")'
+  `], { user: 'omarchy-test', cwd: '/', timeout: 15000 });
+  if (result.exitCode !== 0) throw new Error(result.stderr || result.stdout || 'Could not launch Omarchy Click Test.');
+}
+
 /** Hyprland can keep its old mode after a virtio hotplug. Switch it if necessary. */
 export function followDesktopSize(vm, initialSize, report) {
   let requested = initialSize;

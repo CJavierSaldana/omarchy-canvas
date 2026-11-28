@@ -1,6 +1,6 @@
 import { checkSupport, createKernel } from '../vendor/unkernel/web.mjs';
 import { attachDisplay, measureDisplay } from './display.mjs';
-import { followDesktopSize, startDesktop } from './desktop.mjs';
+import { followDesktopSize, openClickTest, startDesktop } from './desktop.mjs';
 
 export async function boot(imageURL = new URL('../images/omarchy.erofs', import.meta.url)) {
   const status = document.querySelector('#status');
@@ -74,6 +74,9 @@ export async function boot(imageURL = new URL('../images/omarchy.erofs', import.
             setStatus('');
             diagnostics.hidden = !diagnostics.open && !options.has('diagnostics');
             if (!diagnostics.open) display.focus();
+            if (options.get('app') === 'click-test') {
+              openClickTest(vm).catch(error => setStatus(error.message));
+            }
           }).catch((error) => setStatus(`Desktop startup failed. ${error.message}`));
         } else setStatus('Guest console ready.');
       }

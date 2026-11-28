@@ -2,7 +2,7 @@
 
 Run an ARM64 Omarchy desktop in a browser tab. Hyprland and Quickshell run inside Linux. The page forwards input and draws the guest display at the size of its canvas. The guest includes a small GTK click-test app.
 
-[Open the desktop](https://cjaviersaldana.github.io/omarchy-canvas/) · [Full image](https://cjaviersaldana.github.io/omarchy-canvas/?full) · [Image downloads](https://github.com/CJavierSaldana/omarchy-canvas/releases)
+[Open the desktop](https://cjaviersaldana.github.io/omarchy-canvas/) · [Try the GTK app](https://cjaviersaldana.github.io/omarchy-canvas/?app=click-test) · [Full image](https://cjaviersaldana.github.io/omarchy-canvas/?full) · [Image downloads](https://github.com/CJavierSaldana/omarchy-canvas/releases)
 
 ## Try the compact desktop
 
