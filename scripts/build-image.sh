@@ -5,7 +5,12 @@ umask 022
 export LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=1793836800
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
-output=$(realpath -m "${1:-$repo/build/images/omarchy.erofs}")
+case ${OMARCHY_DEMO_ONLY:-0} in
+  0) image_name=omarchy.erofs; compression_level=1 ;;
+  1) image_name=demo.erofs; compression_level=9 ;;
+  *) echo 'OMARCHY_DEMO_ONLY must be 0 or 1.' >&2; exit 2 ;;
+esac
+output=$(realpath -m "${1:-$repo/build/images/$image_name}")
 iso_input=
 if [[ -n ${OMARCHY_ISO:-} ]]; then iso_input=$(realpath "$OMARCHY_ISO"); fi
 iso_name=omarchy-4.5.0-aarch64.iso
@@ -103,6 +108,8 @@ for path in usr/bin usr/share/omarchy/shell etc/skel/.config/hypr usr/lib/system
   }
 done
 [[ $(stat -c '%u:%g:%a' "$root/usr/bin/Hyprland") == '0:0:755' ]]
+[[ $(stat -c '%u:%g:%a' "$root/usr/bin/sudo") == '0:0:4755' ]]
+[[ $(readlink "$root/bin") == usr/bin ]]
 file "$root/usr/bin/Hyprland" | grep -q 'ELF 64-bit.*ARM aarch64'
 [[ -x $root/usr/bin/quickshell && -s $root/usr/share/omarchy/shell/shell.qml ]]
 [[ -s $root/etc/skel/.config/hypr/hyprland.lua && -x $root/usr/lib/systemd/systemd ]]
@@ -119,14 +126,28 @@ printf 'omarchy-4.5.0-aarch64-canvas\n' >image-id
 install_guest 0644 distro-id usr/lib/kw-distro
 install_guest 0644 image-id usr/lib/kw-image
 
+if [[ ${OMARCHY_DEMO_ONLY:-0} == 1 ]]; then
+  echo 'Selecting the compact desktop from the verified release tree.'
+  mkdir "$stage/demo-root"
+  "${as_root[@]}" "$repo/scripts/build-demo.sh" --stage-only "$root" "$stage/demo-root"
+  root="$stage/demo-root"
+  volume_uuid=0ac45000-0000-4500-8000-000000000002
+  printf 'omarchy-4.5.0-aarch64-canvas-demo\n' >image-id
+  install_guest 0644 image-id usr/lib/kw-image
+fi
+
 echo 'Packing and verifying the EROFS image.'
 partial=$(mktemp "$output.partial.XXXXXXXX")
 "${as_root[@]}" "$bin/mkfs.erofs" --quiet -b4096 -L kwroot -U "$volume_uuid" \
-  -T "$SOURCE_DATE_EPOCH" --all-time -zzstd,level=1 -C131072 -Efragments \
+  -T "$SOURCE_DATE_EPOCH" --all-time "-zzstd,level=$compression_level" -C131072 -Efragments \
   "$partial" "$root"
 "$bin/fsck.erofs" --extract "$partial"
 "$bin/dump.erofs" --cat --path=/usr/local/sbin/kw-init "$partial" | cmp - "$repo/guest/kw-init"
 "$bin/dump.erofs" --cat --path=/usr/local/bin/omarchy-click-test "$partial" | cmp - "$repo/guest/omarchy-click-test.py"
+"$bin/dump.erofs" --cat --path=/usr/share/applications/omarchy-click-test.desktop "$partial" | cmp - "$repo/guest/omarchy-click-test.desktop"
+for script in start-desktop.sh desktop-session.sh; do
+  "$bin/dump.erofs" --cat --path="/usr/local/lib/omarchy-canvas/$script" "$partial" | cmp - "$repo/guest/$script"
+done
 "$bin/dump.erofs" --cat --path=/usr/lib/kw-image "$partial" | cmp - image-id
 for path in /usr/bin/Hyprland /usr/bin/quickshell /usr/share/omarchy/shell/shell.qml; do
   "$bin/dump.erofs" --path="$path" "$partial" >/dev/null
