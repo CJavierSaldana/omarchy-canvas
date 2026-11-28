@@ -210,14 +210,29 @@ async function imageResponse(request) {
   }
 }
 
+async function firstDiskRange(request) {
+  // A cold Pages edge can take over a minute to serve the first range. The
+  // content hash in the URL identifies the bytes across deployments.
+  let response;
+  try {
+    response = await fetch(request, { cache: 'default' });
+  } catch (error) {
+    if (request.signal.aborted) throw error;
+  }
+  if (response && response.status !== 408 && response.status !== 429 && response.status < 500) return response;
+  await response?.body?.cancel();
+  return fetch(request, { cache: 'reload' });
+}
+
 async function isolatedResponse(request) {
   // Use a regular same-origin fetch. Redirected navigate responses cannot be replayed.
   const init = request.mode === 'navigate' ? { redirect: 'follow' } : undefined;
-  const response = await fetch(request, init);
-  if (response.status === 0 || response.status === 304) return response;
-  const headers = new Headers(response.headers);
   const relativePath = new URL(request.url).pathname.slice(scope.pathname.length);
   const disk = /^images\/demo-([0-9a-f]{64})\.erofs$/.exec(relativePath);
+  const first = disk && request.method === 'GET' && /^bytes=0-\d+$/.test(request.headers.get('Range'));
+  const response = first ? await firstDiskRange(request) : await fetch(request, init);
+  if (response.status === 0 || response.status === 304) return response;
+  const headers = new Headers(response.headers);
   if (disk && (response.status === 200 || response.status === 206)) {
     // Pages generates an ETag from the deployment time, even for unchanged bytes.
     // The builder hashes the actual image before giving it this immutable name.

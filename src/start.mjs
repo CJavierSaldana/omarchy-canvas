@@ -140,10 +140,8 @@ async function main() {
   if (!configResponse.ok) throw new Error('Could not load the site configuration. Check your connection and retry.');
   const config = await configResponse.json();
   if (config.demo && !params.has('full')) {
-    const url = new URL(config.demoFile || 'images/demo.erofs', base);
-    stage('Checking access to the desktop image…');
-    if (!await canRead(url)) throw new Error('The browser could not read part of the desktop image. Check your connection and retry.');
-    return start(url);
+    // The SDK validates the first disk range when it opens the image.
+    return start(new URL(config.demoFile || 'images/demo.erofs', base));
   }
   let source;
   if (controlled) source = await import('./image-source.mjs');

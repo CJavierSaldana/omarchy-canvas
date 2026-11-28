@@ -135,7 +135,7 @@ export async function boot(imageURL, { stage, ready, fail, isPhone = false }) {
     const memory = useGraphics ? desktopMemoryOptions(autoMemoryMiB().mib) : {};
     append('\nRequested ' + (launchDesktop ? cpu.cpus || 1 : 1) + ' Linux CPU(s)' +
       (memory.memoryMiB ? ', ' + memory.memoryMiB + ' MiB of RAM' : ', automatic RAM allocation') + '.\n');
-    report('Preparing the Linux kernel…');
+    report('Opening the desktop image and preparing the Linux kernel…');
     vm = await createKernel({
       distro: imageURL, signal: downloads.signal,
       cmdline: `console=hvc0 rdinit=/init${useSystemd ? ' probe.systemd=1 systemd.log_target=console' : ''}`,

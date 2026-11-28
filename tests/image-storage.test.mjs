@@ -63,6 +63,31 @@ function mockWorker(m, remote, tabs = []) {
   };
 }
 
+test('the first compact disk range reuses its cache and retries a temporary failure once', async () => {
+  const url = scope + 'images/demo-' + 'a'.repeat(64) + '.erofs';
+  for (const cause of ['unavailable', 'offline', 'missing']) {
+    const calls = [];
+    const worker = mockWorker(null, (request, options) => {
+      calls.push([request.headers.get('Range'), options.cache]);
+      if (cause === 'missing') return new Response(null, { status: 404 });
+      if (calls.length === 1) {
+        if (cause === 'offline') throw new TypeError('Connection was lost');
+        return new Response(null, { status: 503 });
+      }
+      return new Response(bytes, { status: 206, headers: { 'Content-Range': 'bytes 0-54/55' } });
+    });
+    const response = await worker.read('bytes=0-54', 'GET', url);
+    if (cause === 'missing') {
+      assert.equal(response.status, 404);
+      assert.equal(calls.length, 1);
+    } else {
+      assert.equal(response.status, 206);
+      assert.deepEqual(new Uint8Array(await response.arrayBuffer()), bytes);
+      assert.deepEqual(calls, [['bytes=0-54', 'default'], ['bytes=0-54', 'reload']]);
+    }
+  }
+});
+
 test('a compact image keeps its validator when Pages changes the origin ETag', async (t) => {
   const { m } = await fixture(t);
   const url = scope + 'images/demo-' + m.sha256 + '.erofs';
