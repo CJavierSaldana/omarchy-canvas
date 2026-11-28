@@ -1,4 +1,4 @@
-import { cp, mkdir, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -25,9 +25,17 @@ const manifest = path.join(root, 'build/release/image-manifest.json');
 if (await ifPresent(manifest)) await cp(manifest, path.join(site, 'image-manifest.json'));
 const demoFile = path.join(imageDir, 'demo.erofs');
 const demo = await ifPresent(demoFile);
+let demoVersion;
 if (demo) {
   if (demo.size > 850 * 1024 * 1024) throw new Error('Demo exceeds the Pages image budget.');
+  const checksum = path.join(imageDir, 'demo.sha256');
+  if (await ifPresent(checksum)) {
+    demoVersion = (await readFile(checksum, 'utf8')).split(/\s+/)[0];
+    if (!/^[0-9a-f]{64}$/.test(demoVersion)) throw new Error('Invalid compact image checksum.');
+  } else {
+    demoVersion = String(demo.size) + '-' + String(Math.trunc(demo.mtimeMs));
+  }
   await cp(demoFile, path.join(site, 'images/demo.erofs'));
 }
-await writeFile(path.join(site, 'site.json'), JSON.stringify({ demo: Boolean(demo) }) + '\n');
+await writeFile(path.join(site, 'site.json'), JSON.stringify({ demo: Boolean(demo), demoVersion }) + '\n');
 await writeFile(path.join(site, '.nojekyll'), '');

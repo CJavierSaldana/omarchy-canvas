@@ -141,3 +141,69 @@ test('keyboard and absolute pointer input follow the CSS canvas and stop after d
   assert.equal(moves.length, 1);
   assert.equal(releases, 1);
 });
+
+test('only a new completed GPU frame is presented immediately after an input event', () => {
+  const f = fixture();
+  const canvas = f.canvas();
+  let drawn = 0;
+  let bitmapReady = true;
+  const gpu = {
+    onFrame: undefined,
+    scanout: { width: 100, height: 70, seq: 7, resource: 1 },
+    drawFrame() { if (bitmapReady) drawn++; return bitmapReady; },
+  };
+  f.vm.gl = { gpu };
+  f.vm.evdev = { tabletOpen: true, moveTo() {}, tabletButton() {}, releaseAll() {} };
+  const view = attachDisplay(canvas, f.vm);
+  f.tick();
+  assert.equal(drawn, 1);
+  const click = Object.assign(new Event('pointerup'), { isPrimary: true, clientX: 50, clientY: 35, buttons: 0 });
+  canvas.dispatchEvent(click);
+  // The KMS client switched buffers. No new bitmap was presented yet.
+  gpu.scanout = { ...gpu.scanout, width: 120, resource: 2 };
+  gpu.onFrame();
+  f.tick();
+  assert.equal(drawn, 1);
+  assert.equal(canvas.width, 100);
+  bitmapReady = false;
+  gpu.scanout.seq++;
+  gpu.onFrame();
+  assert.equal(drawn, 1);
+  bitmapReady = true;
+  gpu.onFrame();
+  assert.equal(drawn, 2);
+  assert.equal(canvas.width, 120);
+  assert.equal(f.frames.size, 0);
+  gpu.scanout.seq++;
+  gpu.onFrame();
+  gpu.scanout.seq++;
+  gpu.onFrame();
+  assert.equal(drawn, 2);
+  assert.equal(f.frames.size, 1);
+  f.tick();
+  assert.equal(drawn, 3);
+  assert.equal(f.frames.size, 0);
+  view.dispose();
+});
+
+test('immediateInput false keeps the latency comparison on the animation-frame path', () => {
+  const f = fixture();
+  const canvas = f.canvas();
+  let draws = 0;
+  const gpu = {
+    onFrame: undefined, scanout: { width: 100, height: 70, seq: 1, resource: 1 },
+    drawFrame() { draws++; return true; },
+  };
+  f.vm.gl = { gpu };
+  f.vm.evdev = { key() {}, releaseAll() {} };
+  const view = attachDisplay(canvas, f.vm, { immediateInput: false });
+  f.tick();
+  canvas.dispatchEvent(Object.assign(new Event('keyup'), { code: 'KeyA' }));
+  gpu.scanout.seq++;
+  gpu.onFrame();
+  assert.equal(draws, 1);
+  f.tick();
+  assert.equal(draws, 2);
+  assert.equal(f.frames.size, 0);
+  view.dispose();
+});

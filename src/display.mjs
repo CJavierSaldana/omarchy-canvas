@@ -34,7 +34,7 @@ function subscribeGpu(gpu, listener) {
   };
 }
 
-function attachInput(canvas, input, signal) {
+function attachInput(canvas, input, signal, beforeInput) {
   const win = canvas.ownerDocument.defaultView;
   const options = { signal };
   let buttons = 0;
@@ -54,6 +54,7 @@ function attachInput(canvas, input, signal) {
       if (key === undefined) return;
       event.preventDefault();
       if (event.repeat) return;
+      beforeInput();
       if (type === 'keydown') heldKeys.add(key);
       else heldKeys.delete(key);
       input.key(key, type === 'keydown');
@@ -73,6 +74,7 @@ function attachInput(canvas, input, signal) {
     const rect = canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     event.preventDefault();
+    beforeInput();
     if (event.type === 'pointerdown') {
       canvas.focus({ preventScroll: true });
       canvas.setPointerCapture(event.pointerId);
@@ -101,6 +103,7 @@ function attachInput(canvas, input, signal) {
   canvas.addEventListener('wheel', (event) => {
     event.preventDefault();
     const clicks = -Math.sign(event.deltaY);
+    if (clicks) beforeInput();
     if (clicks && input.tabletOpen) input.tabletWheel(clicks);
     else if (clicks) input.wheel(clicks);
   }, { signal, passive: false });
@@ -114,9 +117,10 @@ function attachInput(canvas, input, signal) {
  * Attach an existing Unkernel VM to a canvas. Size the canvas with CSS using object-fit: fill.
  * options.initialSize is the mode passed to createKernel, if known. options.input defaults to true.
  * options.onResize(size) runs after a new display mode has been offered to the guest.
+ * options.immediateInput defaults to true. Set it to false to draw all GPU frames on animation ticks.
  * The returned handle has focus(), resize(), and dispose(). Disposing leaves the VM running.
  */
-export function attachDisplay(canvas, vm, { initialSize, input = true, onResize } = {}) {
+export function attachDisplay(canvas, vm, { initialSize, input = true, onResize, immediateInput = true } = {}) {
   const doc = canvas.ownerDocument;
   const win = doc.defaultView;
   const context = canvas.getContext('2d', { alpha: false });
@@ -125,7 +129,6 @@ export function attachDisplay(canvas, vm, { initialSize, input = true, onResize 
   const { signal } = controller;
   const addTabIndex = input && !canvas.hasAttribute('tabindex');
   if (addTabIndex) canvas.tabIndex = 0;
-  const releaseInput = input && vm.evdev ? attachInput(canvas, vm.evdev, signal) : null;
   let requested = initialSize;
   let resizeTimer;
   let raf = null;
@@ -134,12 +137,28 @@ export function attachDisplay(canvas, vm, { initialSize, input = true, onResize 
   let renderer;
   let unsubscribe;
   let gpuSeq = -1;
-  let resource;
   let image;
   let softwareSeq;
+  let inputSeq;
+  const releaseInput = input && vm.evdev ? attachInput(canvas, vm.evdev, signal, () => {
+    if (immediateInput) inputSeq = renderer?.scanout?.seq;
+  }) : null;
 
   function requestPaint() {
     if (raf === null && !disposed && visible && !doc.hidden) raf = win.requestAnimationFrame(paint);
+  }
+
+  function onGpuFrame() {
+    // Unkernel notifies both when a scanout changes and when a completed bitmap
+    // arrives. Only a completed present increments seq. A mode change alone can
+    // still expose the previous bitmap.
+    const seq = inputSeq === undefined ? undefined : renderer.scanout?.seq;
+    if (seq > 0 && seq !== inputSeq && visible && !doc.hidden && !disposed) {
+      if (raf !== null) win.cancelAnimationFrame(raf);
+      paint();
+    } else {
+      requestPaint();
+    }
   }
 
   function paint() {
@@ -148,7 +167,7 @@ export function attachDisplay(canvas, vm, { initialSize, input = true, onResize 
     if (gpu !== renderer) {
       unsubscribe?.();
       renderer = gpu;
-      unsubscribe = subscribeGpu(gpu, requestPaint);
+      unsubscribe = subscribeGpu(gpu, onGpuFrame);
       gpuSeq = -1;
     }
     const scanout = gpu?.scanout;
@@ -156,21 +175,22 @@ export function attachDisplay(canvas, vm, { initialSize, input = true, onResize 
     canvas.toggleAttribute('data-guest-pointer', Boolean(mode && input && vm.evdev?.tabletOpen));
     if (!mode) {
       gpuSeq = -1;
+      inputSeq = undefined;
       softwareSeq = undefined;
       requestPaint();
       return;
     }
     const resized = canvas.width !== mode.width || canvas.height !== mode.height;
-    if (resized) {
+    if (resized && (!scanout || (scanout.seq > 0 && scanout.seq !== gpuSeq))) {
       canvas.width = mode.width;
       canvas.height = mode.height;
     }
     if (scanout) {
-      if (resized || gpuSeq !== scanout.seq || resource !== scanout.resource) {
+      if (scanout.seq > 0 && gpuSeq !== scanout.seq) {
         // Force this canvas's copy. A second consumer can already have drawn the same SDK frame.
         if (gpu.drawFrame(context, true)) {
           gpuSeq = scanout.seq;
-          resource = scanout.resource;
+          if (inputSeq !== gpuSeq) inputSeq = undefined;
         }
       }
       image = undefined;
@@ -178,6 +198,7 @@ export function attachDisplay(canvas, vm, { initialSize, input = true, onResize 
       return;
     }
     gpuSeq = -1;
+    inputSeq = undefined;
     if (!image || image.width !== mode.width || image.height !== mode.height) {
       image = context.createImageData(mode.width, mode.height);
       softwareSeq = undefined;

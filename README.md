@@ -28,9 +28,13 @@ display.focus();
 display.dispose();
 ```
 
-The component listens for a GPU frame, combines notifications within one browser animation frame, and draws the latest image. When the guest uses its software framebuffer, the component reuses a pixel buffer and checks the frame sequence when available. It forwards keyboard and pointer input and reports size changes. The desktop integration also updates Hyprland's monitor mode.
+After input, the component draws the next completed GPU frame immediately. For animation, it combines notifications within each browser animation frame. An idle GPU display schedules no redraws. When the guest uses its software framebuffer, the component reuses a pixel buffer and checks the frame sequence when available. It forwards keyboard and pointer input and reports size changes. The desktop integration also updates Hyprland's monitor mode.
 
 The project uses Unkernel's virgl/WebGL display path. The current guest sets Qt Quick to its software backend and GTK to Cairo. Faster display updates affect presentation. ARM64 execution, app startup, and guest-side rendering still contribute to response time.
+
+### Measured response
+
+On one Mac using the in-app browser at 1280 × 720, ten GTK button clicks took a median of 35.6 ms from pointer release to the first observed change in the canvas with animation-frame scheduling. A second ten-click run with immediate presentation measured 30.8 ms (21–121 ms). The earlier prototype measured 30.5 ms in a separate run. These small samples include compositor and guest time. They do not establish a general speedup. Set `immediateInput: false` in `attachDisplay` to compare both paths on your device.
 
 ## Run locally
 
