@@ -50,8 +50,17 @@ function fail(error) {
   panel.dataset.state = 'error';
   picker.hidden = true;
   $('launch-title').textContent = 'Desktop could not start';
+  $('elapsed').textContent = $('elapsed').textContent.split(' · ')[0];
   $('status').setAttribute('role', 'alert');
-  $('status').textContent = error?.message || String(error);
+  $('status').setAttribute('aria-live', 'assertive');
+  const message = error?.message || String(error);
+  $('status').textContent = message;
+  if (!params.has('software') && /Hyprland|draw the guest display|visible desktop|wallpaper/i.test(message)) {
+    const softwareURL = new URL(location.href);
+    softwareURL.searchParams.set('software', '1');
+    $('graphics-recovery').querySelector('a').href = softwareURL;
+    $('graphics-recovery').hidden = false;
+  }
   $('retry-boot').hidden = false;
   startButton.hidden = true;
 }
@@ -100,7 +109,7 @@ async function start(image) {
     const shellURL = new URL(location.href);
     shellURL.searchParams.set('shell', '1');
     shellURL.searchParams.delete('systemd');
-    $('shell-recovery').querySelector('a').href = shellURL;
+    $('shell-link').href = shellURL;
     $('shell-recovery').hidden = false;
   }
   stage('Loading the Linux runtime…');

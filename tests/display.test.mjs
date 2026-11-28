@@ -58,9 +58,9 @@ test('the desktop confirms a painted image after readiness and waits through bla
   for (const software of [false, true]) {
     const f = fixture();
     const canvas = f.canvas();
-    let red = 0;
+    const pixels = new Uint8Array(48 * 32 * 4);
     canvas.ownerDocument.createElement = () => ({
-      getContext: () => ({ drawImage() {}, getImageData: () => ({ data: new Uint8Array([red, 0, 0, 255]) }) }),
+      getContext: () => ({ drawImage() {}, getImageData: () => ({ data: pixels }) }),
     });
     const mode = { width: 100, height: 70, seq: 1 };
     const gpu = { scanout: mode, onFrame: null, drawFrame: () => true };
@@ -73,10 +73,25 @@ test('the desktop confirms a painted image after readiness and waits through bla
     f.tick();
     await Promise.resolve();
     assert.equal(confirmed, false);
-    red = 48;
-    if (software) f.vm.frameSeq++;
-    else { mode.seq++; gpu.onFrame(); }
-    f.tick();
+    function advance() {
+      if (software) f.vm.frameSeq++;
+      else { mode.seq++; gpu.onFrame(); }
+      f.tick();
+    }
+    pixels.set([255, 255, 255, 255], (16 * 48 + 24) * 4); // cursor on a cleared screen
+    advance();
+    await Promise.resolve();
+    assert.equal(confirmed, false);
+    pixels.fill(64); // uniform gray surface
+    advance();
+    await Promise.resolve();
+    assert.equal(confirmed, false);
+    pixels.fill(160, 0, 48 * 3 * 4); // a bar with a still-flat desktop interior
+    advance();
+    await Promise.resolve();
+    assert.equal(confirmed, false);
+    pixels.fill(160, pixels.length / 2);
+    advance();
     await present;
     view.dispose();
   }
@@ -97,6 +112,11 @@ test('the graphical guest maintains a 1 GiB floor and names a process killed by 
   assert.deepEqual(desktopMemoryOptions(2048), { memoryMiB: 2048, memoryFallbackMiB: [1024] });
   assert.equal(guestMemoryFailure('Memory: 492300K/524224K available'), undefined);
   assert.match(guestMemoryFailure('[34.34] Out of memory: Killed process 315 (quickshell) total-vm:543108kB'), /quickshell.*guest shell/);
+  const other = 'Out of memory: Killed process 30 (background-job)';
+  assert.equal(guestMemoryFailure(other, true), undefined);
+  for (const app of ['Hyprland', 'quickshell']) {
+    assert.match(guestMemoryFailure(other + '\nOut of memory: Killed process 22 (' + app + ')', true), /Close other tabs/);
+  }
 });
 
 test('GPU presentations wake each canvas once and restore an existing GPU listener on disposal', () => {

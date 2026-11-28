@@ -65,8 +65,19 @@ install -d /run/dbus
 test -S /run/dbus/system_bus_socket || dbus-daemon --system --fork --nopidfile
 /usr/lib/systemd/systemd-udevd --daemon || true
 udevadm trigger --action=add --subsystem-match=input || true
-udevadm settle --timeout=4 || true
+udevadm trigger --action=add --subsystem-match=drm || true
+udevadm settle --timeout=8 || true
 test -S /run/seatd.sock || setsid -f env SEATD_VTBOUND=0 seatd -g video </dev/null >/tmp/seatd.log 2>&1
 session_script=/tmp/desktop-session.sh
 if [[ ! -f $session_script ]]; then session_script=/usr/local/lib/omarchy-canvas/desktop-session.sh; fi
-setsid -f setpriv --reuid "$user" --regid "$user" --init-groups env HOME="/home/$user" USER="$user" LOGNAME="$user" PATH="$guest_bin:/usr/share/omarchy/bin:/usr/local/bin:/usr/bin" LC_ALL=C.UTF-8 OMARCHY_PATH=/usr/share/omarchy XDG_RUNTIME_DIR="$runtime" XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=Hyprland XDG_SESSION_DESKTOP=Hyprland LIBSEAT_BACKEND=seatd AQ_DRM_DEVICES=/dev/dri/card0 dbus-run-session -- /bin/bash "$session_script" </dev/null >/tmp/desktop-session.log 2>&1
+rm -f /tmp/omarchy-desktop-ended
+# Report process exits once over the root console. The desktop user only writes a
+# program name and exit code to a file and never receives a root console descriptor.
+# shellcheck disable=SC2016 # The detached supervisor expands its own positional arguments.
+setsid -f /bin/bash -c '
+  "$@" </dev/null >/tmp/desktop-session.log 2>&1
+  if [[ -s /tmp/omarchy-desktop-ended ]] && read -r name status </tmp/omarchy-desktop-ended &&
+     [[ $name =~ ^(Hyprland|quickshell)$ && $status =~ ^[0-9]+$ ]]; then
+    printf "OMARCHY_CANVAS: desktop ended %s %s\n" "$name" "$status" >/dev/hvc0
+  fi
+' omarchy-supervisor setpriv --reuid "$user" --regid "$user" --init-groups env HOME="/home/$user" USER="$user" LOGNAME="$user" PATH="$guest_bin:/usr/share/omarchy/bin:/usr/local/bin:/usr/bin" LC_ALL=C.UTF-8 OMARCHY_PATH=/usr/share/omarchy XDG_RUNTIME_DIR="$runtime" XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=Hyprland XDG_SESSION_DESKTOP=Hyprland LIBSEAT_BACKEND=seatd dbus-run-session -- /bin/bash "$session_script"

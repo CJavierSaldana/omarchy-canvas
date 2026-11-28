@@ -187,7 +187,25 @@ export function attachDisplay(canvas, vm, { initialSize, input = true, onResize,
     if (sample) {
       sample.drawImage(canvas, 0, 0, 48, 32);
       const pixels = sample.getImageData(0, 0, 48, 32).data;
-      if (!pixels.some((value, index) => index % 4 !== 3 && value > 8)) return;
+      // The packaged wallpaper covers the interior. The clock, bar and dock
+      // can appear at the edges while the wallpaper is still a solid color.
+      const count = 38 * 24;
+      const minimum = Math.ceil(count / 100);
+      const colors = new Map();
+      let lit = 0, mostCommon = 0;
+      for (let y = 4; y < 28; y++) {
+        for (let x = 5; x < 43; x++) {
+          const i = (y * 48 + x) * 4;
+          const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+          if (Math.max(r, g, b) > 8) lit++;
+          // Quantize small channel differences so a flat surface stays flat.
+          const color = (r >> 3) * 1024 + (g >> 3) * 32 + (b >> 3);
+          const frequency = (colors.get(color) || 0) + 1;
+          colors.set(color, frequency);
+          mostCommon = Math.max(mostCommon, frequency);
+        }
+      }
+      if (lit < minimum || count - mostCommon < minimum) return;
     }
     confirmation.resolve();
     confirmation = undefined;

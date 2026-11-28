@@ -21,7 +21,10 @@
       <p id="elapsed" aria-live="off"></p>
       <button id="start-live" class="primary" type="button" hidden>Start live desktop</button>
       <a id="retry-boot" class="primary" href="" hidden>Retry</a>
-      <p class="shell-recovery" id="shell-recovery" hidden><a href="?shell">Open the guest shell</a></p>
+      <div class="shell-recovery" id="shell-recovery" hidden>
+        <p id="graphics-recovery" hidden><a href="?software">Try software rendering</a></p>
+        <a href="?shell" id="shell-link">Open the guest shell</a>
+      </div>
       <noscript>
         <style>.launch-message, #elapsed { display: none; }</style>
         <p>Enable JavaScript in your browser, then <a href="">reload this page</a> to start the desktop.</p>

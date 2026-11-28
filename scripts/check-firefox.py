@@ -57,7 +57,8 @@ class Driver:
 FEATURES = """
 const gfx = new OffscreenCanvas(8, 8).getContext('webgl2');
 const result = {jspi: typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function',
-                webgl2: !!gfx, isolated: crossOriginIsolated, userAgent: navigator.userAgent};
+                webgl2: !!gfx, isolated: crossOriginIsolated, userAgent: navigator.userAgent,
+                launcher: document.querySelector('script[src*="/src/start.mjs"]')?.getAttribute('src')};
 if (gfx) {
   const dbg = gfx.getExtension('WEBGL_debug_renderer_info');
   result.renderer = dbg ? gfx.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gfx.getParameter(gfx.RENDERER);
@@ -144,7 +145,7 @@ def save_diagnostics(driver, out, name):
 
 
 def wait_for_desktop(driver, args, out, report):
-    driver.cmd("POST", "/url", {"url": endpoint(args.url, diagnostics="1", app="click-test", shell=None)})
+    driver.cmd("POST", "/url", {"url": endpoint(args.url, diagnostics="1", app="click-test", shell=None, check=str(time.time_ns()))})
     report["initial_features"] = driver.js(FEATURES)
     print(json.dumps(report["initial_features"]), flush=True)
     if not report["initial_features"]["jspi"] or not report["initial_features"]["webgl2"]:

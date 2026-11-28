@@ -13,10 +13,13 @@ export function desktopMemoryOptions(suggestedMiB) {
   return { memoryMiB: Math.max(1024, suggestedMiB), memoryFallbackMiB: [1024] };
 }
 
-export function guestMemoryFailure(consoleText) {
-  const killed = /Out of memory: Killed process \d+ \(([^)]+)\)/i.exec(consoleText);
-  if (!killed) return;
-  return 'Linux ran out of memory and stopped ' + killed[1] + '. Close other tabs and retry, or open the guest shell.';
+export function guestMemoryFailure(consoleText, desktopVisible = false) {
+  for (const killed of consoleText.matchAll(/Out of memory: Killed process \d+ \(([^)]+)\)/gi)) {
+    const name = killed[1];
+    if (!desktopVisible || /^(quickshell|hyprland)$/i.test(name)) {
+      return 'Linux ran out of memory and stopped ' + name + '. Close other tabs and retry, or open the guest shell.';
+    }
+  }
 }
 
 function progressText(event) {
@@ -106,8 +109,8 @@ export async function boot(imageURL, { stage, ready, fail, isPhone = false }) {
       await startDesktop(vm, report);
       if (failed) return;
       resize.desktopReady();
-      report('Omarchy is ready. Waiting for a visible desktop frame…');
-      deadline(isPhone ? 90000 : 60000, 'Omarchy started, but the browser did not draw a visible desktop. Open the console for details.');
+      report('Waiting for the desktop wallpaper…');
+      deadline(isPhone ? 90000 : 60000, 'Omarchy started, but its wallpaper did not appear. Open the console for details, or retry.');
       await display.confirmFrame();
       if (failed) return;
       showGuest();
@@ -171,9 +174,11 @@ export async function boot(imageURL, { stage, ready, fail, isPhone = false }) {
     for await (const chunk of vm.output.pipeThrough(new TextDecoderStream())) {
       append(chunk);
       guestTail = (guestTail + chunk).slice(-16000);
-      if (!failed && !presented && useGraphics) {
-        const memoryError = guestMemoryFailure(guestTail);
+      if (!failed && useGraphics) {
+        const memoryError = guestMemoryFailure(guestTail, presented);
         if (memoryError) failure(new Error(memoryError));
+        const ended = /OMARCHY_CANVAS: desktop ended (Hyprland|quickshell) (\d+)\r?\n/.exec(guestTail);
+        if (ended) failure(new Error(ended[1] + ' ended (status ' + ended[2] + '). Retry the desktop or open the guest shell.'));
       }
       if (!userspace && guestTail.includes('OMARCHY_WASM_PROBE: entered ARM64 userspace')) {
         userspace = true;

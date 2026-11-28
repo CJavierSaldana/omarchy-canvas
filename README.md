@@ -6,7 +6,13 @@ Run an ARM64 Omarchy desktop in a browser tab. Hyprland and Quickshell run insid
 
 ## Try the compact desktop
 
-On a phone, open the link to see a screenshot of the desktop. Tap **Start live desktop** to load Linux. Computers start automatically. The browser must support WebAssembly JavaScript Promise Integration (JSPI). A graphical session requests at least 1 GiB of guest memory. The browser also uses memory outside the guest. It includes Hyprland, the Omarchy shell, a terminal, a file manager, and Omarchy Click Test. Open the app launcher and search for **Omarchy Click Test** to try keyboard and pointer input. The browser reads the compressed disk in ranges. Keep the tab open during the first boot. The page shows each startup stage and the elapsed time. If startup fails, open **Console** for details. You can also [start the Linux console](https://cjaviersaldana.github.io/omarchy-canvas/?shell) to check whether Linux runs without the desktop.
+On a phone, the page shows a screenshot. Tap **Start live desktop** to load Linux. On a computer, Linux starts automatically.
+
+The browser must support WebAssembly JavaScript Promise Integration (JSPI). The desktop requests at least 1 GiB of guest memory. In a 1 GiB guest, the optional AI usage widget stays off to leave memory for the shell and apps. The browser also needs memory for itself. It reads the compressed disk in parts as Linux needs them.
+
+Keep the tab open during the first boot. The page shows the current stage and the elapsed time. If the desktop fails, open **Console** for the guest log. If Hyprland reports a graphics error, use **Try software rendering** to start a new session. You can also [open the Linux shell](https://cjaviersaldana.github.io/omarchy-canvas/?shell) to test Linux without the desktop.
+
+The compact image includes Hyprland, Quickshell, a terminal, and a file manager. Open the app launcher and search for **Omarchy Click Test** to try keyboard and pointer input.
 
 ## Start the full desktop
 
@@ -54,6 +60,6 @@ Open [the local desktop](http://127.0.0.1:4190/). You can set `OMARCHY_IMAGE` to
 
 The image workflow verifies the official installer and the embedded root archive, restores the filesystem, installs the browser guest startup and test app, and builds a compressed EROFS image. It publishes the image in numbered parts with a manifest and checksums. The image build runs on Linux and needs about 30 GiB of free space. The workflow lists the required build tools.
 
-Push a new `image-*` tag to start an image release. Set `image-tag.txt` on the default branch to the tag the site should use. A second Linux workflow selects packages for the compact desktop, boots the image in Node.js, and publishes it to the same release. The Pages workflow tests the renderer and the loader, builds the JavaScript site, and deploys to GitHub Pages. Set the repository's Pages build source to GitHub Actions.
+Push a new `image-*` tag to start an image release. Set `image-tag.txt` on the default branch to the tag the site should use. A second Linux workflow selects packages for the compact desktop, boots the image in Node.js, and publishes it to the same release. The Pages workflow tests the renderer and the loader, builds the JavaScript site, and deploys to GitHub Pages. After publication, Firefox on Linux x86-64 and ARM64 boots the live desktop and clicks the GTK test app. Set the repository's Pages build source to GitHub Actions.
 
 [Image workflow](.github/workflows/image.yml) · [Compact build](.github/workflows/demo.yml) · [Pages workflow](.github/workflows/pages.yml) · [License](LICENSE) · [Third-party software](NOTICE.md)
