@@ -6,7 +6,7 @@ Run an ARM64 Omarchy desktop in a browser tab. Hyprland and Quickshell run insid
 
 ## Try the compact desktop
 
-Open the desktop link to start the Pages edition. It includes Hyprland, the Omarchy shell, a terminal, a file manager, and Omarchy Click Test. Open the app launcher and search for **Omarchy Click Test** to try keyboard and pointer input. The browser reads the compressed disk in ranges. Keep the tab open during the first boot.
+On a phone, open the link to see a screenshot of the desktop. Tap **Start live desktop** to load Linux. Computers start automatically. The browser must support WebAssembly JavaScript Promise Integration (JSPI). A graphical session requests at least 1 GiB of guest memory. The browser also uses memory outside the guest. It includes Hyprland, the Omarchy shell, a terminal, a file manager, and Omarchy Click Test. Open the app launcher and search for **Omarchy Click Test** to try keyboard and pointer input. The browser reads the compressed disk in ranges. Keep the tab open during the first boot. The page shows each startup stage and the elapsed time. If startup fails, open **Console** for details. You can also [start the Linux console](https://cjaviersaldana.github.io/omarchy-canvas/?shell) to check whether Linux runs without the desktop.
 
 ## Start the full desktop
 

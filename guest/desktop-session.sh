@@ -12,7 +12,8 @@ if ! test -f "$current/background"; then
   wallpaper=$(find /usr/share/omarchy/themes/tokyo-night/backgrounds -type f 2>/dev/null | sort | head -n1)
   if test -n "$wallpaper"; then ln -sfn "$wallpaper" "$current/background"; fi
 fi
-export OMARCHY_STARTUP_BACKGROUND="$(readlink -f "$current/background" || true)"
+OMARCHY_STARTUP_BACKGROUND=$(readlink -f "$current/background" || true)
+export OMARCHY_STARTUP_BACKGROUND
 export QS_DISABLE_FILE_WATCHER=1 QS_NO_RELOAD_POPUP=1 QS_DISABLE_CRASH_HANDLER=1
 export QT_QUICK_BACKEND=software QT_QPA_PLATFORM=wayland OMARCHY_SHELL_IPC_TIMEOUT=20s
 export GSK_RENDERER=cairo GDK_BACKEND=wayland GDK_SCALE=1
@@ -36,26 +37,54 @@ package.preload["default.hypr.autostart"] = function()
 end
 dofile(os.getenv("HOME") .. "/.config/hypr/hyprland.lua")
 -- Unkernel's browser display presents the primary plane only.
-hl.config({ cursor = { no_hardware_cursors = 1 } })
+omarchy_canvas_log_setting = hl.get_config("debug.disable_logs")
+hl.config({ cursor = { no_hardware_cursors = 1 }, debug = { disable_logs = false } })
 LUA
 Hyprland --config "$session_config" >/tmp/hyprland.log 2>&1 &
 compositor=$!
+latest_instance() {
+  local newest='' dir
+  for dir in "$XDG_RUNTIME_DIR"/hypr/*; do
+    if [[ -d $dir && ( -z $newest || $dir -nt $newest ) ]]; then newest=$dir; fi
+  done
+  printf '%s\n' "${newest##*/}"
+}
 check_compositor() {
   if kill -0 "$compositor" 2>/dev/null; then return; fi
   status=0
   wait "$compositor" || status=$?
-  printf 'Hyprland exited before the desktop was ready (status %s).\n' "$status" >&2
-  tail -n 12 /tmp/hyprland.log >&2
+  crash="${XDG_CACHE_HOME:-$HOME/.cache}/hyprland/hyprlandCrashReport$compositor.txt"
+  instance=$(latest_instance)
+  runtime_log="$XDG_RUNTIME_DIR/hypr/$instance/hyprland.log"
+  files=(/tmp/hyprland.log)
+  for source in "$runtime_log" "$crash"; do
+    if [[ -s $source ]]; then files+=("$source"); fi
+  done
+  reason="Hyprland stopped during startup (status $status). See the guest console for the failure details."
+  if grep -Eiq 'pthread_create.*failed|what\(\):[[:space:]]*(Resource temporarily unavailable|Cannot allocate memory)|std::bad_alloc' "${files[@]}"; then
+    reason='Hyprland could not allocate a thread or memory. Try single-core mode or open the guest console.'
+  elif grep -Eiq 'EGL_NOT_INITIALIZED|failed to initialize EGL|no suitable EGL config|failed to start (the )?backend|no backend.*start' "${files[@]}"; then
+    reason='Hyprland could not initialize the guest graphics device. Open the guest console for the graphics log.'
+  fi
+  printf '%s\n' "$reason" >/tmp/omarchy-desktop-reason
+  {
+    printf 'Hyprland exited with status %s.\n' "$status"
+    for file in "${files[@]}"; do
+      printf '\n%s\n' "$file"
+      if [[ $file == "$crash" ]]; then head -c 2500 "$file"; fi
+      tail -c 2600 "$file"
+    done
+  } >/tmp/omarchy-compositor-failure.log
   exit 1
 }
 while :; do
   check_compositor
   for socket in "$XDG_RUNTIME_DIR"/wayland-*; do
     test -S "$socket" || continue
-    export WAYLAND_DISPLAY="$(basename "$socket")"
+    export WAYLAND_DISPLAY="${socket##*/}"
     break
   done
-  sig=$(ls -t "$XDG_RUNTIME_DIR/hypr" 2>/dev/null | head -n1)
+  sig=$(latest_instance)
   if test -n "$sig" && test -n "${WAYLAND_DISPLAY:-}"; then
     export HYPRLAND_INSTANCE_SIGNATURE="$sig"
     if hyprctl monitors 2>/dev/null | grep -q 'Monitor '; then break; fi
@@ -82,6 +111,7 @@ until hyprctl layers 2>/dev/null | grep -q 'namespace: omarchy-dock' &&
   sleep 1
 done
 check_compositor
+hyprctl eval 'hl.config({ debug = { disable_logs = omarchy_canvas_log_setting } })' >/dev/null 2>&1 || true
 touch /tmp/omarchy-desktop-ready
 trap - EXIT
 wait "$compositor"

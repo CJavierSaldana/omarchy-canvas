@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { appendFile, cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -10,7 +10,7 @@ const sdk = path.join(root, 'node_modules/unkernel');
 const imageDir = path.join(root, 'build/images');
 await rm(site, { recursive: true, force: true });
 await mkdir(path.join(site, 'images'), { recursive: true });
-for (const item of ['index.html', 'sw.js', 'src', 'guest/start-desktop.sh', 'guest/desktop-session.sh', 'LICENSE', 'NOTICE.md']) {
+for (const item of ['index.html', 'sw.js', 'src', 'assets', 'guest/start-desktop.sh', 'guest/desktop-session.sh', 'LICENSE', 'NOTICE.md']) {
   await cp(path.join(root, item), path.join(site, item), { recursive: true });
 }
 for (const item of ['_chunks', 'web.mjs', 'unkernel.wasm', 'kwvk-naga.wasm', 'virgl.wasm', 'virgl.mjs']) {
@@ -23,11 +23,21 @@ async function ifPresent(file) {
   try { return await stat(file); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
 }
-const entry = await readFile(path.join(site, 'src/start.mjs'));
-const revision = createHash('sha256').update(entry).digest('hex').slice(0, 16);
+// A returning tab must use compatible versions of the launcher, renderer, and guest scripts.
+const sources = (await readdir(path.join(site, 'src'))).filter(name => name.endsWith('.mjs')).sort();
+const revisionHash = createHash('sha256');
+for (const name of [...sources.map(name => 'src/' + name), 'src/launcher.css', 'guest/desktop-session.sh', 'guest/start-desktop.sh']) {
+  revisionHash.update(await readFile(path.join(site, name)));
+}
+const revision = revisionHash.digest('hex').slice(0, 16);
+for (const name of sources) {
+  const source = path.join(site, 'src', name);
+  const code = await readFile(source, 'utf8');
+  await writeFile(source, code.replace(/(['"])(\.\/[^'"]+\.mjs)\1/g, '$1$2?v=' + revision + '$1'));
+}
 const pagePath = path.join(site, 'index.html');
 const page = await readFile(pagePath, 'utf8');
-await writeFile(pagePath, page.replace('src="./src/start.mjs"', 'src="./src/start.mjs?v=' + revision + '"'));
+await writeFile(pagePath, page.replace(/(\.\/src\/(?:start\.mjs|launcher\.css))"/g, '$1?v=' + revision + '"'));
 
 const manifest = path.join(root, 'build/release/image-manifest.json');
 if (await ifPresent(manifest)) {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { attachDisplay, measureDisplay } from 'omarchy-canvas/display';
+import { desktopMemoryOptions, guestMemoryFailure, kernelCPUOptions } from '../src/boot.mjs';
 
 function surface(doc) {
   const canvas = new EventTarget();
@@ -52,6 +53,51 @@ function fixture() {
     },
   };
 }
+
+test('the desktop confirms a painted image after readiness and waits through black frames', async () => {
+  for (const software of [false, true]) {
+    const f = fixture();
+    const canvas = f.canvas();
+    let red = 0;
+    canvas.ownerDocument.createElement = () => ({
+      getContext: () => ({ drawImage() {}, getImageData: () => ({ data: new Uint8Array([red, 0, 0, 255]) }) }),
+    });
+    const mode = { width: 100, height: 70, seq: 1 };
+    const gpu = { scanout: mode, onFrame: null, drawFrame: () => true };
+    if (software) Object.assign(f.vm, { display: { mode }, frameSeq: 1, frame: data => ({ ...mode, data }) });
+    else f.vm.gl = { gpu };
+    const view = attachDisplay(canvas, f.vm);
+    f.tick();
+    let confirmed = false;
+    const present = view.confirmFrame().then(() => { confirmed = true; });
+    f.tick();
+    await Promise.resolve();
+    assert.equal(confirmed, false);
+    red = 48;
+    if (software) f.vm.frameSeq++;
+    else { mode.seq++; gpu.onFrame(); }
+    f.tick();
+    await present;
+    view.dispose();
+  }
+});
+
+test('a single CPU needs no shared memory and the phone CPU budget respects the browser', () => {
+  const cpu = (changes) => kernelCPUOptions({ isPhone: false, threads: 8, hasWorker: true, ...changes });
+  assert.deepEqual(cpu({}), { worker: true, cpus: 4 });
+  assert.deepEqual(cpu({ isPhone: true }), { worker: true, cpus: 2 });
+  assert.deepEqual(cpu({ threads: 1 }), { worker: true, cpus: 1 });
+  assert.deepEqual(cpu({ smpBlocker: 'No shared memory' }), { worker: true, cpus: 1 });
+  assert.deepEqual(cpu({ single: true }), { worker: true, cpus: 1 });
+  assert.deepEqual(cpu({ hasWorker: false }), {});
+});
+
+test('the graphical guest maintains a 1 GiB floor and names a process killed by Linux', () => {
+  assert.deepEqual(desktopMemoryOptions(512), { memoryMiB: 1024, memoryFallbackMiB: [1024] });
+  assert.deepEqual(desktopMemoryOptions(2048), { memoryMiB: 2048, memoryFallbackMiB: [1024] });
+  assert.equal(guestMemoryFailure('Memory: 492300K/524224K available'), undefined);
+  assert.match(guestMemoryFailure('[34.34] Out of memory: Killed process 315 (quickshell) total-vm:543108kB'), /quickshell.*guest shell/);
+});
 
 test('GPU presentations wake each canvas once and restore an existing GPU listener on disposal', () => {
   const f = fixture();

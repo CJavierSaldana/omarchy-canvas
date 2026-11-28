@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { pipeline } from 'node:stream/promises';
 const site = fileURLToPath(new URL('../build/site/', import.meta.url));
 const image = process.env.OMARCHY_IMAGE || fileURLToPath(new URL('../build/images/omarchy.erofs', import.meta.url));
-const mime = { '.html': 'text/html', '.js': 'application/javascript', '.mjs': 'application/javascript', '.wasm': 'application/wasm', '.json': 'application/json', '.css': 'text/css' };
+const mime = { '.html': 'text/html', '.js': 'application/javascript', '.mjs': 'application/javascript', '.wasm': 'application/wasm', '.json': 'application/json', '.css': 'text/css', '.webp': 'image/webp' };
 const port = Number(process.env.PORT || 4190);
 createServer(async (req, res) => {
   try {

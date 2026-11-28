@@ -118,9 +118,9 @@ function attachInput(canvas, input, signal, beforeInput) {
  * options.initialSize is the mode passed to createKernel, if known. options.input defaults to true.
  * options.onResize(size) runs after a new display mode has been offered to the guest.
  * options.immediateInput defaults to true. Set it to false to draw all GPU frames on animation ticks.
- * The returned handle has focus(), resize(), and dispose(). Disposing leaves the VM running.
+ * confirmFrame() waits for a fresh draw of a visible guest image. Disposing leaves the VM running.
  */
-export function attachDisplay(canvas, vm, { initialSize, input = true, onResize, immediateInput = true } = {}) {
+export function attachDisplay(canvas, vm, { initialSize, input = true, onResize, immediateInput = true, onError } = {}) {
   const doc = canvas.ownerDocument;
   const win = doc.defaultView;
   const context = canvas.getContext('2d', { alpha: false });
@@ -140,6 +140,9 @@ export function attachDisplay(canvas, vm, { initialSize, input = true, onResize,
   let image;
   let softwareSeq;
   let inputSeq;
+  let confirmation;
+  let sample;
+  let forceDraw = false;
   const releaseInput = input && vm.evdev ? attachInput(canvas, vm.evdev, signal, () => {
     if (immediateInput) inputSeq = renderer?.scanout?.seq;
   }) : null;
@@ -163,6 +166,35 @@ export function attachDisplay(canvas, vm, { initialSize, input = true, onResize,
 
   function paint() {
     raf = null;
+    if (disposed) return;
+    try { draw(); } catch (error) {
+      dispose();
+      if (onError) onError(error);
+      else throw error;
+    }
+  }
+
+  function checkPresentation() {
+    if (!confirmation) return;
+    // Inspect a small copy only while the boot screen is up. A cleared scanout is a real
+    // frame but does not show the wallpaper or controls the guest reported as ready.
+    if (!sample) {
+      const thumbnail = doc.createElement('canvas');
+      thumbnail.width = 48;
+      thumbnail.height = 32;
+      sample = thumbnail.getContext('2d', { willReadFrequently: true });
+    }
+    if (sample) {
+      sample.drawImage(canvas, 0, 0, 48, 32);
+      const pixels = sample.getImageData(0, 0, 48, 32).data;
+      if (!pixels.some((value, index) => index % 4 !== 3 && value > 8)) return;
+    }
+    confirmation.resolve();
+    confirmation = undefined;
+    sample = undefined;
+  }
+
+  function draw() {
     const gpu = vm.gl?.gpu;
     if (gpu !== renderer) {
       unsubscribe?.();
@@ -181,16 +213,18 @@ export function attachDisplay(canvas, vm, { initialSize, input = true, onResize,
       return;
     }
     const resized = canvas.width !== mode.width || canvas.height !== mode.height;
-    if (resized && (!scanout || (scanout.seq > 0 && scanout.seq !== gpuSeq))) {
+    if (resized && (!scanout || (scanout.seq > 0 && (forceDraw || scanout.seq !== gpuSeq)))) {
       canvas.width = mode.width;
       canvas.height = mode.height;
     }
     if (scanout) {
-      if (scanout.seq > 0 && gpuSeq !== scanout.seq) {
+      if (scanout.seq > 0 && (forceDraw || gpuSeq !== scanout.seq)) {
         // Force this canvas's copy. A second consumer can already have drawn the same SDK frame.
         if (gpu.drawFrame(context, true)) {
           gpuSeq = scanout.seq;
+          forceDraw = false;
           if (inputSeq !== gpuSeq) inputSeq = undefined;
+          checkPresentation();
         }
       }
       image = undefined;
@@ -204,13 +238,15 @@ export function attachDisplay(canvas, vm, { initialSize, input = true, onResize,
       softwareSeq = undefined;
     }
     const seq = vm.frameSeq;
-    if (resized || seq === undefined || seq !== softwareSeq) {
+    if (forceDraw || resized || seq === undefined || seq !== softwareSeq) {
       const frame = vm.frame(image.data);
       if (frame && frame.width === mode.width && frame.height === mode.height) {
         if (frame.data !== image.data) image.data.set(frame.data);
         context.putImageData(image, 0, 0);
         softwareSeq = seq;
-      }
+        forceDraw = false;
+        checkPresentation();
+      } else vm.requestFrame?.();
     } else vm.requestFrame?.();
     requestPaint();
   }
@@ -249,6 +285,9 @@ export function attachDisplay(canvas, vm, { initialSize, input = true, onResize,
   function dispose() {
     if (disposed) return;
     disposed = true;
+    confirmation?.reject(new Error('The guest display closed before presenting the desktop.'));
+    confirmation = undefined;
+    sample = undefined;
     if (raf !== null) win.cancelAnimationFrame(raf);
     win.clearTimeout(resizeTimer);
     observer.disconnect();
@@ -260,5 +299,16 @@ export function attachDisplay(canvas, vm, { initialSize, input = true, onResize,
     canvas.removeAttribute('data-guest-pointer');
   }
   vm.exited.then(dispose, dispose);
-  return { focus: () => { if (!disposed) canvas.focus({ preventScroll: true }); }, resize, dispose };
+  function confirmFrame() {
+    if (disposed) return Promise.reject(new Error('The guest display is closed.'));
+    if (!confirmation) {
+      let resolve, reject;
+      const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+      confirmation = { promise, resolve, reject };
+      forceDraw = true;
+      requestPaint();
+    }
+    return confirmation.promise;
+  }
+  return { focus: () => { if (!disposed) canvas.focus({ preventScroll: true }); }, resize, dispose, confirmFrame };
 }

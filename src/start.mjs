@@ -1,81 +1,189 @@
-import { setLocalImageFiles } from './image-source.mjs';
+import { isPhone, rememberReload, resumeAfterReload } from './launch-policy.mjs';
 
-const status = document.querySelector('#status');
-const picker = document.querySelector('#picker');
-const errorText = document.querySelector('#image-error');
-const fileInput = document.querySelector('#image-files');
+const $ = (id) => document.getElementById(id);
+const panel = $('launch-panel');
+const picker = $('picker');
+const diagnostics = $('diagnostics');
+const startButton = $('start-live');
+const fileInput = $('image-files');
 const base = new URL('../', import.meta.url);
 const full = new URL('images/omarchy.erofs', base);
 const repository = 'https://github.com/CJavierSaldana/omarchy-canvas';
 const params = new URLSearchParams(location.search);
+const phone = isPhone(navigator);
+const resumeKey = 'omarchy-launch:' + location.pathname + location.search;
+let storage;
+try { storage = window.sessionStorage; } catch { /* Private storage may be disabled. */ }
+const resumed = resumeAfterReload(storage, resumeKey, performance.getEntriesByType('navigation')[0]?.type, Date.now());
+let timer;
+let launched = false;
 
-async function activateWorker() {
-  if (!navigator.serviceWorker) throw new Error('Open the site directly in a browser that supports service workers.');
-  const control = new Promise((resolve) => navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true }));
-  await navigator.serviceWorker.register(new URL('sw.js', base), { scope: base.pathname });
-  await navigator.serviceWorker.ready;
-  if (!navigator.serviceWorker.controller) await control;
-  if (!crossOriginIsolated && !params.has('single')) {
-    const key = 'omarchy-isolation:' + base.pathname;
-    if (!sessionStorage.getItem(key)) {
-      sessionStorage.setItem(key, '1');
-      location.reload();
-      return false;
+function stage(message) {
+  panel.hidden = false;
+  panel.dataset.state = 'loading';
+  $('launch-title').textContent = 'Starting Omarchy';
+  $('status').textContent = message;
+  startButton.hidden = true;
+  $('retry-boot').hidden = true;
+  if (timer === undefined) {
+    const startTime = performance.now();
+    function tick() {
+      const seconds = Math.floor((performance.now() - startTime) / 1000);
+      $('elapsed').textContent = Math.floor(seconds / 60) + 'm ' + String(seconds % 60).padStart(2, '0') + 's elapsed'
+        + (seconds >= 15 ? ' · Keep this tab open during startup.' : '');
     }
-    throw new Error('This browser could not enable shared memory. Open the page in its own tab or use single-core mode.');
+    tick();
+    timer = setInterval(tick, 1000);
   }
-  return true;
+}
+function stopTimer() {
+  clearInterval(timer);
+  timer = undefined;
+}
+function ready() {
+  stopTimer();
+  panel.hidden = true;
+}
+function fail(error) {
+  stopTimer();
+  panel.hidden = false;
+  panel.dataset.state = 'error';
+  picker.hidden = true;
+  $('launch-title').textContent = 'Desktop could not start';
+  $('status').setAttribute('role', 'alert');
+  $('status').textContent = error?.message || String(error);
+  $('retry-boot').hidden = false;
+  startButton.hidden = true;
 }
 
+async function prepareWorker() {
+  let worker;
+  let timerId;
+  let onControl;
+  try {
+    worker = navigator.serviceWorker;
+    if (!worker) return false;
+    const control = new Promise((resolve) => {
+      onControl = resolve;
+      worker.addEventListener('controllerchange', resolve, { once: true });
+    });
+    const prepare = async () => {
+      await worker.register(new URL('sw.js', base), { scope: base.pathname });
+      if (!worker.controller) await control;
+      return Boolean(worker.controller);
+    };
+    return await Promise.race([
+      prepare(),
+      new Promise((resolve) => { timerId = setTimeout(() => resolve(false), 15000); }),
+    ]);
+  } catch { return false; }
+  finally {
+    clearTimeout(timerId);
+    if (onControl) worker.removeEventListener('controllerchange', onControl);
+  }
+}
+
+async function request(url, options) {
+  try { return await fetch(url, { ...options, signal: AbortSignal.timeout(45000) }); }
+  catch { throw new Error('Could not read ' + url.pathname.split('/').pop() + '. Check your connection and retry.'); }
+}
 async function canRead(url) {
-  const response = await fetch(url, { headers: { Range: 'bytes=0-0' }, cache: 'no-store' });
+  const response = await request(url, { headers: { Range: 'bytes=0-0' }, cache: 'no-store' });
   const ok = response.status === 206 && /^bytes 0-0\/\d+$/.test(response.headers.get('Content-Range') || '');
   await response.body?.cancel();
   return ok;
 }
-
 async function start(image) {
   picker.hidden = true;
-  status.hidden = false;
-  status.textContent = 'Starting Linux in this browser…';
+  diagnostics.hidden = false;
+  if (!params.has('shell')) {
+    const shellURL = new URL(location.href);
+    shellURL.searchParams.set('shell', '1');
+    shellURL.searchParams.delete('systemd');
+    $('shell-recovery').querySelector('a').href = shellURL;
+    $('shell-recovery').hidden = false;
+  }
+  stage('Loading the Linux runtime…');
   const { boot } = await import('./boot.mjs');
-  await boot(image);
+  await boot(image, { stage, ready, fail, isPhone: phone });
 }
 
 async function main() {
-  if (!await activateWorker()) return;
-  const config = await (await fetch(new URL('site.json', base), { cache: 'no-cache' })).json();
+  if (launched) return;
+  launched = true;
+  stage('Checking browser support…');
+  if (typeof globalThis.WebAssembly?.Suspending !== 'function' || typeof globalThis.WebAssembly?.promising !== 'function') {
+    throw new Error('This browser needs WebAssembly JSPI to run Linux. Update your browser or open this page in another browser with JSPI support.');
+  }
+  const { checkSupport } = await import('unkernel/web');
+  const support = await checkSupport();
+  if (!support.ok) throw new Error('This browser could not run the Linux compatibility test. ' + support.problems.join('. '));
+  stage('Preparing the browser for Linux…');
+  const controlled = await prepareWorker();
+  if (controlled && !globalThis.crossOriginIsolated && !params.has('single') && !resumed &&
+      rememberReload(storage, resumeKey, Date.now())) {
+    stage('Reloading the page to enable shared memory…');
+    location.reload();
+    return;
+  }
+  stage('Finding the Linux disk image…');
+  const configResponse = await request(new URL('site.json', base), { cache: 'no-cache' });
+  if (!configResponse.ok) throw new Error('Could not load the site configuration. Check your connection and retry.');
+  const config = await configResponse.json();
   if (config.demo && !params.has('full')) {
     const url = new URL(config.demoFile || 'images/demo.erofs', base);
-    if (await canRead(url)) return start(url);
+    stage('Checking access to the desktop image…');
+    if (!await canRead(url)) throw new Error('The browser could not read part of the desktop image. Check your connection and retry.');
+    return start(url);
   }
+  let source;
+  if (controlled) source = await import('./image-source.mjs');
   if (await canRead(full)) return start(full);
-  const response = await fetch(new URL('image-manifest.json', base), { cache: 'no-cache' });
+  if (!controlled) throw new Error('To select a full disk image, open this page in its own tab and allow service workers.');
+  const response = await request(new URL('image-manifest.json', base), { cache: 'no-cache' });
+  ready();
   picker.hidden = false;
-  document.querySelector('#diagnostics').hidden = true;
-  status.hidden = true;
+  diagnostics.hidden = true;
   if (!response.ok) {
-    document.querySelector('#pick-instructions').textContent = 'The desktop image is being prepared. Check the build, then reload this page.';
-    const link = document.querySelector('#release');
-    link.href = repository + '/actions/workflows/image.yml';
-    link.textContent = 'View image builds';
+    $('pick-instructions').textContent = 'The desktop image is being prepared. Check the build, then reload this page.';
+    $('release').href = repository + '/actions/workflows/image.yml';
+    $('release').textContent = 'View image builds';
     fileInput.parentElement.hidden = true;
     return;
   }
   const manifest = await response.json();
-  document.querySelector('#release').href = manifest.releaseUrl;
-  document.querySelector('#pick-instructions').textContent = 'Download all ' + manifest.parts.length +
+  $('release').href = manifest.releaseUrl;
+  $('pick-instructions').textContent = 'Download all ' + manifest.parts.length +
     ' image parts from the release. Select them together to start the desktop. The files stay on your device.';
   fileInput.addEventListener('change', async () => {
     if (!fileInput.files.length) return;
     fileInput.disabled = true;
     try {
-      await setLocalImageFiles(fileInput.files);
+      await source.setLocalImageFiles(fileInput.files);
       if (!await canRead(full)) throw new Error('These files do not match the image. Check the release and try again.');
-      document.querySelector('#diagnostics').hidden = false;
       await start(full);
-    } catch (error) { errorText.textContent = error.message; }
-    finally { fileInput.disabled = false; fileInput.value = ''; }
+    } catch (error) {
+      if (picker.hidden) fail(error);
+      else $('image-error').textContent = error.message;
+    } finally {
+      fileInput.disabled = false;
+      fileInput.value = '';
+    }
   });
 }
-main().catch((error) => { status.hidden = false; status.textContent = error.message; });
+const launch = () => main().catch(fail);
+if (phone && !resumed) {
+  panel.dataset.state = 'preview';
+  $('preview-image').src = $('preview-image').dataset.src;
+  $('status').textContent = 'Start a real Linux desktop on this phone. The first boot can take a few minutes.';
+  diagnostics.hidden = true;
+  startButton.hidden = false;
+  startButton.addEventListener('click', launch, { once: true });
+} else {
+  launch();
+}
+$('retry-boot').addEventListener('click', (event) => {
+  event.preventDefault();
+  if (phone) rememberReload(storage, resumeKey, Date.now());
+  location.reload();
+});

@@ -1,0 +1,79 @@
+name: Check Pages desktop in Firefox
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: Published Omarchy Canvas Pages URL
+        type: string
+        required: true
+        default: https://cjaviersaldana.github.io/omarchy-canvas/
+permissions:
+  contents: read
+jobs:
+  desktop:
+    name: Firefox / ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+            firefox_dir: linux-x86_64
+            firefox_sha512: 516fdef2706a48e2d6bf93f4ae8c5ed6b1445dff1c5fed3ed652761b0d13bbe1170cde77fafacc68eb4965d27effa87e59486db5b1cee6039f566eb820bde0a6
+            gecko_dir: linux64
+            gecko_sha256: e815130ea95983e162ae91843b48d3a3ce991735635fce83a647afde21e09f7e
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            firefox_dir: linux-aarch64
+            firefox_sha512: 78ccdc1ffc77dcec7d6a8c68e70537d776e9987a91014284fc24b9542f841d69b0c7c3dbdb12ff65274d354e0f0a2013747188291190daeaf4329e230e0966fe
+            gecko_dir: linux-aarch64
+            gecko_sha256: 8fd90b951422fbad5b56539fb344dff66eb3f986d615d8d6fde9f1f62dad610c
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Prepare native Firefox and software OpenGL
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+          FIREFOX_DIR: ${{ matrix.firefox_dir }}
+          FIREFOX_SHA512: ${{ matrix.firefox_sha512 }}
+          GECKO_DIR: ${{ matrix.gecko_dir }}
+          GECKO_SHA256: ${{ matrix.gecko_sha256 }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth libgl1-mesa-dri libegl-mesa0 libgtk-3-0t64 mesa-utils
+          mkdir -p "$RUNNER_TEMP/desktop-tools"
+          cd "$RUNNER_TEMP/desktop-tools"
+          curl -fLsS --retry 3 "https://archive.mozilla.org/pub/firefox/releases/160.0.1/$FIREFOX_DIR/en-US/firefox-160.0.1.tar.xz" -o firefox.tar.xz
+          echo "$FIREFOX_SHA512  firefox.tar.xz" | sha512sum --strict -c -
+          tar -xf firefox.tar.xz
+          curl -fLsS --retry 3 "https://github.com/mozilla/geckodriver/releases/download/v0.37.1/geckodriver-v0.37.1-$GECKO_DIR.tar.gz" -o gecko.tgz
+          echo "$GECKO_SHA256  gecko.tgz" | sha256sum --strict -c -
+          tar -xf gecko.tgz
+      - name: Boot the published image and click the guest GTK app
+        env:
+          PAGES_URL: ${{ inputs.url }}
+          LIBGL_ALWAYS_SOFTWARE: 'true'
+          GALLIUM_DRIVER: llvmpipe
+          MOZ_ENABLE_WAYLAND: '0'
+          MOZ_X11_EGL: '1'
+        run: |
+          xvfb-run -a -s '-screen 0 1440x1000x24 +extension GLX' bash -ec '
+            glxinfo -B
+            python3 scripts/check-firefox.py "$PAGES_URL" \
+              --firefox "$RUNNER_TEMP/desktop-tools/firefox/firefox" \
+              --geckodriver "$RUNNER_TEMP/desktop-tools/geckodriver" \
+              --artifacts firefox-results --timeout 360
+          '
+      - name: Save browser, guest console and display evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: firefox-desktop-${{ matrix.arch }}
+          path: firefox-results
+          if-no-files-found: warn
+          retention-days: 7

@@ -1,5 +1,5 @@
 async function readScript(name) {
-  const response = await fetch(new URL(`../guest/${name}`, import.meta.url));
+  const response = await fetch(new URL(`../guest/${name}`, import.meta.url), { cache: 'no-cache' });
   if (!response.ok) throw new Error(`Could not load ${name} (HTTP ${response.status}).`);
   return response.text();
 }
@@ -10,7 +10,7 @@ export async function startDesktop(vm, onStatus) {
   const exec = (shell, args = [], timeout = 120000) =>
     vm.exec('/bin/bash', ['-c', shell, 'omarchy', ...args], { user: 'root', cwd: '/', timeout });
   onStatus('Starting the Omarchy display.');
-  const setup = await exec('rm -f /tmp/omarchy-desktop-ready /tmp/omarchy-desktop-failed && printf "%s" "$1" >/tmp/desktop-session.sh && /bin/bash -c "$2"', [session, root]);
+  const setup = await exec('rm -f /tmp/omarchy-desktop-{ready,failed,reason} /tmp/omarchy-compositor-failure.log && printf "%s" "$1" >/tmp/desktop-session.sh && /bin/bash -c "$2"', [session, root]);
   if (setup.exitCode !== 0) throw new Error(setup.stderr || setup.stdout || 'Could not start the desktop.');
   onStatus('Loading the wallpaper, bar, and menu.');
   const check = await exec(`
@@ -19,7 +19,9 @@ export async function startDesktop(vm, onStatus) {
       test -f /tmp/omarchy-desktop-failed && break
       sleep 1
     done
-    tail -c 1400 /tmp/desktop-session.log /tmp/omarchy-shell.log 2>/dev/null
+    if test -s /tmp/omarchy-desktop-reason; then cat /tmp/omarchy-desktop-reason; fi
+    if test -s /tmp/omarchy-compositor-failure.log; then cat /tmp/omarchy-compositor-failure.log; fi
+    tail -c 1600 /tmp/desktop-session.log /tmp/omarchy-shell.log 2>/dev/null
     exit 1
   `, [], 240000);
   if (check.exitCode !== 0) throw new Error(check.stdout || check.stderr || 'The desktop did not start.');
