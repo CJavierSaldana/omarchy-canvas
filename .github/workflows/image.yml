@@ -1,4 +1,5 @@
 name: Build desktop image
+run-name: ${{ inputs.tag || github.ref_name }}
 on:
   push:
     tags: ['image-*']
@@ -25,24 +26,42 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+      - name: Check the image tag
+        run: '[[ "$IMAGE_TAG" =~ ^image-[A-Za-z0-9._-]+$ ]]'
+      - name: Check published image checksums
+        id: published
+        run: |
+          complete=$(bash scripts/release-assets.sh complete "$IMAGE_TAG" SHA256SUMS)
+          echo "complete=$complete" >> "$GITHUB_OUTPUT"
+      - name: Check out the pinned image recipe
+        if: steps.published.outputs.complete != 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          path: image-source
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: steps.published.outputs.complete != 'true'
         with:
           node-version: 24
       - name: Prepare hosted Linux runner
+        if: steps.published.outputs.complete != 'true'
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends build-essential autoconf automake libtool pkg-config uuid-dev liblz4-dev libzstd-dev libselinux1-dev libdeflate-dev curl ca-certificates xorriso zstd file
           df -h .
       - name: Build the ARM64 root filesystem
+        if: steps.published.outputs.complete != 'true'
+        working-directory: image-source
         run: bash scripts/build-image.sh
       - name: Package the complete image for release
+        if: steps.published.outputs.complete != 'true'
         run: |
-          node scripts/package-image.mjs build/images/omarchy.erofs build/release --manifest build/release/image-manifest.json --tag "$IMAGE_TAG" --repository "$GITHUB_REPOSITORY"
-          (cd build/release && sha256sum ./* > ../SHA256SUMS)
+          node image-source/scripts/package-image.mjs image-source/build/images/omarchy.erofs build/release --manifest build/release/image-manifest.json --tag "$IMAGE_TAG" --repository "$GITHUB_REPOSITORY"
+          (cd build/release && sha256sum -- * > ../SHA256SUMS)
           mv build/SHA256SUMS build/release/
       - name: Publish image
-        run: |
-          gh release create "$IMAGE_TAG" --verify-tag --title "Omarchy Canvas · ${IMAGE_TAG#image-}" --notes "ARM64 Omarchy guest for Omarchy Canvas. Download all omarchy.erofs.part files to open the full image on the Pages site. SHA256SUMS covers every payload." build/release/*
+        if: steps.published.outputs.complete != 'true'
+        run: bash scripts/release-assets.sh publish "$IMAGE_TAG" build/release SHA256SUMS

@@ -9,13 +9,19 @@ on:
     types: [completed]
 permissions:
   contents: read
+concurrency:
+  group: pages-${{ github.event.pull_request.number || 'production' }}
+  cancel-in-progress: false
 jobs:
   site:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
+    outputs:
+      ready: ${{ steps.assets.outputs.ready }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ github.event_name == 'pull_request' && github.ref || github.event.repository.default_branch }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -23,28 +29,41 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts && npm test
       - name: Retrieve published image metadata
+        id: assets
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag=$(cat image-tag.txt)
-          mkdir -p build/release build/images
-          if gh release list --limit 100 --json tagName --jq '.[].tagName' | grep -Fx "$tag"; then
-            gh release download "$tag" -p image-manifest.json --dir build/release
-            if gh release view "$tag" --json assets --jq '.assets[].name' | grep -Fx demo.erofs; then
-              gh release download "$tag" -p demo.erofs -p demo.sha256 --dir build/images
-              (cd build/images && sha256sum -c demo.sha256)
-            fi
+          state=$(bash scripts/release-assets.sh status "$tag")
+          if ! jq -e '.draft == false and ((["SHA256SUMS","image-manifest.json","demo.sha256","demo.erofs"] - .assets) == [])' <<<"$state" >/dev/null; then
+            echo "::notice::Waiting for the complete full and compact images for $tag."
+            exit 0
           fi
+          mkdir -p build/release build/images
+          gh release download "$tag" -p image-manifest.json -p SHA256SUMS --dir build/release
+          (
+            cd build/release
+            awk '$2 ~ /^(\.\/)?image-manifest\.json$/ {print $1 "  image-manifest.json"}' SHA256SUMS | sha256sum --strict -c -
+            asset_names=$(jq -c '.assets' <<<"$state")
+            jq -e --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$tag" --argjson names "$asset_names" \
+              '.releaseUrl == $url and (.parts | length > 0) and (([.parts[].name] - $names) == [])' image-manifest.json >/dev/null
+          )
+          gh release download "$tag" -p demo.erofs -p demo.sha256 --dir build/images
+          (
+            cd build/images
+            grep -Ex '[0-9a-f]{64}  demo\.erofs' demo.sha256 | sha256sum --strict -c -
+          )
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
       - run: npm run build
       - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b
-        if: github.event_name != 'pull_request'
+        if: steps.assets.outputs.ready == 'true'
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa
-        if: github.event_name != 'pull_request'
+        if: steps.assets.outputs.ready == 'true'
         with:
           path: build/site
   deploy:
-    if: github.event_name != 'pull_request'
+    if: needs.site.outputs.ready == 'true'
     needs: site
     runs-on: ubuntu-24.04
     permissions:
@@ -53,9 +72,6 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.publish.outputs.page_url }}
-    concurrency:
-      group: github-pages
-      cancel-in-progress: false
     steps:
       - name: Publish site
         id: publish

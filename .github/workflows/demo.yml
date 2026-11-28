@@ -1,50 +1,87 @@
 name: Build Pages desktop
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Image tag to build (defaults to image-tag.txt)
+        required: false
   workflow_run:
     workflows: [Build desktop image]
     types: [completed]
 permissions:
   contents: read
-concurrency:
-  group: pages-image
-  cancel-in-progress: false
 jobs:
+  resolve:
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      ref: ${{ steps.release.outputs.ref }}
+      complete: ${{ steps.release.outputs.complete }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Identify the full release and compact recipe
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_TAG: ${{ inputs.tag }}
+          SOURCE_EVENT: ${{ github.event.workflow_run.event }}
+          SOURCE_TITLE: ${{ github.event.workflow_run.display_title }}
+          SOURCE_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          case "$SOURCE_EVENT" in
+            push) tag=$SOURCE_BRANCH ;;
+            workflow_dispatch) tag=$SOURCE_TITLE ;;
+            '') tag=${REQUESTED_TAG:-$(cat image-tag.txt)} ;;
+            *) exit 1 ;;
+          esac
+          [[ $tag =~ ^image-[A-Za-z0-9._-]+$ ]]
+          state=$(bash scripts/release-assets.sh status "$tag")
+          jq -e '.draft == false and (.assets | index("SHA256SUMS") != null)' <<<"$state" >/dev/null || {
+            echo "The full image release $tag has not finished publishing."; exit 1;
+          }
+          ref="refs/tags/$tag"
+          # This first tag predates the compact builder. Its original runtime uses this companion recipe.
+          if [[ $tag == image-4.5.0-r1 ]]; then ref=8cc1e88cfaf6a02352887bfb7dc6cbe95808fb5d; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          complete=$(bash scripts/release-assets.sh complete "$tag" demo.sha256)
+          echo "complete=$complete" >> "$GITHUB_OUTPUT"
   demo:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    needs: resolve
+    if: needs.resolve.outputs.complete != 'true'
+    concurrency:
+      group: desktop-demo-${{ needs.resolve.outputs.tag }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
+      IMAGE_TAG: ${{ needs.resolve.outputs.tag }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Identify the release
-        id: release
-        env:
-          SOURCE_TAG: ${{ github.event.workflow_run.head_branch }}
-        run: |
-          tag=${SOURCE_TAG:-$(cat image-tag.txt)}
-          case "$tag" in image-*) ;; *) echo "Expected an image release tag."; exit 1 ;; esac
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          if gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null | grep -Fx demo.sha256; then
-            echo "done=true" >> "$GITHUB_OUTPUT"
-          fi
+      - name: Check out the compact recipe for this release
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ needs.resolve.outputs.ref }}
+          path: image-source
+          persist-credentials: false
       - name: Prepare hosted Linux runner
-        if: steps.release.outputs.done != 'true'
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends build-essential autoconf automake libtool pkg-config uuid-dev liblz4-dev libzstd-dev libselinux1-dev libdeflate-dev curl ca-certificates xorriso zstd file python3
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        if: steps.release.outputs.done != 'true'
         with:
           node-version: 24
       - name: Build and check the compact filesystem
-        if: steps.release.outputs.done != 'true'
+        working-directory: image-source
         env:
           OMARCHY_DEMO_ONLY: '1'
         run: |
@@ -55,9 +92,4 @@ jobs:
           test "$(stat -c %s demo.erofs)" -le $((850 * 1024 * 1024))
           sha256sum demo.erofs > demo.sha256
       - name: Publish the compact desktop and checksum
-        if: steps.release.outputs.done != 'true'
-        env:
-          TAG: ${{ steps.release.outputs.tag }}
-        run: |
-          gh release upload "$TAG" build/images/demo.erofs
-          gh release upload "$TAG" build/images/demo.sha256
+        run: bash scripts/release-assets.sh publish "$IMAGE_TAG" image-source/build/images demo.sha256
